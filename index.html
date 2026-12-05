@@ -1523,7 +1523,7 @@ let LIVE = false, LIVE_T = 0;
 function live(){
   if (!SB.channel) { LIVE = "demo"; return upd(); }
   SB.channel("desk-live")
-    .on("postgres_changes", { event: "*", schema: "public" }, () => { clearTimeout(LIVE_T); LIVE_T = setTimeout(() => load(true), 800); })
+    .on("postgres_changes", { event: "*", schema: "public" }, () => { clearTimeout(LIVE_T); LIVE_T = setTimeout(() => load(true), 3000); })
     .subscribe(st => { LIVE = st === "SUBSCRIBED"; upd(); if (LIVE) load(true); });
 }
 function mode(){
@@ -1552,17 +1552,34 @@ function load(bg){
 const MSG_COLS = "id,phone,stage,channel,to,subject,attach,parts,due,status,error,provider_id,auto,by_email,at,updated_at,round";
 // EMAIL ROUND 2 (05.12.2026): a message's round (null = Round 1) and its stage name
 const R2M = m => m.round === 2, SNM = m => CMS_T.NAMES[m.stage];   // Round 2 = the same 4 emails, so the same names
+// EGRESS SAVER (06.12.2026, Supabase free plan = 5 GB/month): a background refresh first asks desk_sig() for a ~300-byte
+// fingerprint of every table and re-downloads ONLY the tables that changed (a full load is ~450 KB; it used to run every 30 s
+// and on every database change). The first load and the ↻ button still download everything.
+const DQ = {
+  c:  ["coll_cases",    () => SB.from("coll_cases").select("*").eq("removed", false).order("latest", {ascending: false})],
+  p:  ["coll_payments", () => SB.from("coll_payments").select("*").order("paid_at", {ascending: false})],
+  o:  ["coll_payouts",  () => SB.from("coll_payouts").select("*")],
+  ms: ["cms_messages",  () => SB.from("cms_messages").select(MSG_COLS).order("at", {ascending: false})],
+  ce: ["cms_events",    () => SB.from("cms_events").select("*")],
+  we: ["coll_events",   () => SB.from("coll_events").select("*")],
+  ec: ["cms_cases",     () => SB.from("cms_cases").select("*")],
+  sw: ["cms_switches",  () => SB.from("cms_switches").select("*")],
+  rp: ["cms_replies",   () => SB.from("cms_replies").select("*").order("at", {ascending: false}).limit(100000)]};
+let DC = {}, DSIG = {};
 async function load1(bg){
-  const [c, p, o, ms, ce, we, ec, sw, rp] = await Promise.all([
-    SB.from("coll_cases").select("*").eq("removed", false).order("latest", {ascending: false}),
-    SB.from("coll_payments").select("*").order("paid_at", {ascending: false}),
-    SB.from("coll_payouts").select("*"),
-    SB.from("cms_messages").select(MSG_COLS).order("at", {ascending: false}),
-    SB.from("cms_events").select("*"),
-    SB.from("coll_events").select("*"),
-    SB.from("cms_cases").select("*"),
-    SB.from("cms_switches").select("*"),
-    SB.from("cms_replies").select("*").order("at", {ascending: false}).limit(100000)]);
+  let keys = Object.keys(DQ);
+  const sg = SB.rpc ? SB.rpc("desk_sig").then(r => r, () => ({ error: true })) : Promise.resolve({ error: true });
+  if (bg && keys.every(k => DC[k] && !DC[k].error)) {
+    const s = await sg;
+    if (!s.error && s.data) {
+      keys = keys.filter(k => s.data[DQ[k][0]] !== DSIG[DQ[k][0]]);
+      if (!keys.length) { LOADED_AT = Date.now(); LOAD_FAIL = false; return upd(); }   // nothing changed: ~300 bytes spent
+    }
+  }
+  const got = await Promise.all(keys.map(k => DQ[k][1]()));
+  keys.forEach((k, i) => DC[k] = got[i]);
+  sg.then(s => { if (!s.error && s.data && keys.every(k => !DC[k].error)) keys.forEach(k => DSIG[DQ[k][0]] = s.data[DQ[k][0]]); });
+  const { c, p, o, ms, ce, we, ec, sw, rp } = DC;
   if (c.error) { LOAD_FAIL = true; upd(); return bg ? null : toast("לא הצלחתי לרענן את התיקים, מנסה שוב בעוד רגע"); }
   const sig = JSON.stringify([c.data, p.data, o.data, ms.data, ce.data, we.data, ec.data, sw.data, rp.data]);
   LOADED_AT = Date.now(); LOAD_FAIL = false;
