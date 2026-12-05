@@ -1392,9 +1392,9 @@ header .btn:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255
       <div class="ng"><div class="nb">
         <button class="tab on" data-v="sum">📊 סיכום</button><button class="tab" data-v="cust">👥 לקוחות</button></div></div>
       <div class="ng wa"><div class="nb">
-        <button class="tab" data-v="all">💬 וואטסאפ</button></div></div>
+        </div></div>
       <div class="ng em"><div class="nb">
-        <button class="tab" data-v="track">📧 מייל</button><button class="tab" data-v="inbox">📥 תשובות <span class="cnt hide" id="inbN"></span><span class="cnt ret hide" id="inbR" title="חזרו אחרי שענינו"></span></button><button class="tab" data-v="sms">📱 SMS</button><button class="tab" data-v="wab">🟢 וואטסאפ אוטומטי</button></div></div>
+        <button class="tab" data-v="track">📧 מייל</button><button class="tab" data-v="inbox">📥 תשובות <span class="cnt hide" id="inbN"></span><span class="cnt ret hide" id="inbR" title="חזרו אחרי שענינו"></span></button><button class="tab" data-v="sms">📱 SMS</button><button class="tab" data-v="wab">💬 וואטסאפ</button></div></div>
       <div class="ng"><div class="nb">
         <button class="tab" data-v="pay">עמלות ושכר</button></div></div>
     </nav>
@@ -1506,8 +1506,8 @@ async function start(){
   }
   mode();
   STATUSES.forEach(s => $("#fs").insertAdjacentHTML("beforeend", `<option>${s}</option>`));
-  const v = ls("view");                                        // open on the tab used last time
-  if (["sum", "cust", "all", "pay", "track", "sms", "wab", "inbox"].includes(v)) { VIEW = v; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v)); }
+  const v = ls("view") === "all" ? "wab" : ls("view");         // open on the tab used last time (the old manual WhatsApp tab is gone: -> 💬 וואטסאפ)
+  if (["sum", "cust", "pay", "track", "sms", "wab", "inbox"].includes(v)) { VIEW = v; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v)); }
   $("#srt").value = SORT;
   await load();
   live();
@@ -2233,13 +2233,13 @@ function openCase(phone, keepScroll){
 // ---------- CMS: send a stage by email + SMS ----------
 // The window shows exactly what goes out, to whom, and every rule check. "שלח" calls the server (cms_send),
 // which checks the same rules again, logs the messages, moves the status and later reports delivery.
-const CH = { email: "📧 מייל", sms: "💬 SMS", wa: "🟢 וואטסאפ" }, MST = { queued: ["בתור", ""], sent: ["נשלח", "warn"], delivered: ["נמסר", "ok"], failed: ["נכשל", "bad"], bounced: ["חזר", "bad"] };
+const CH = { email: "📧 מייל", sms: "📱 SMS", wa: "💬 וואטסאפ" }, MST = { queued: ["בתור", ""], sent: ["נשלח", "warn"], delivered: ["נמסר", "ok"], failed: ["נכשל", "bad"], bounced: ["חזר", "bad"] };
 // ---------- CMS: the email/SMS case panel (a drawer of its own; the WhatsApp panel is not used here) ----------
 // Same customer details as WhatsApp. Each flow (📧 email, 📱 SMS) has its OWN status, stages and history, changed only here.
 const ESTAT = ["נשלחה הודעה", "בתהליך", HOLD, DONE, "נשלח מכתב התראה", "תזכורת אחרונה נשלחה", "סגור"];
 const S4_DONE = "תזכורת אחרונה נשלחה";   // stage-4 final reminder sent, case kept active (not auto-closed)
 let EP = null, EF = "email", CEV = [];                              // EF = which flow the open case panel shows
-const FNM = { email: "📧 מייל", sms: "📱 SMS", wa: "🟢 וואטסאפ" };
+const FNM = { email: "📧 מייל", sms: "📱 SMS", wa: "💬 וואטסאפ" };
 const flowSt = (c, f) => f === "sms" ? CMS_SEND.smsStatus(c, MSGS) : f === "wa" ? c.wa_status || "חדש" : c.email_status || "חדש";
 const STRPC = f => f === "sms" ? "cms_set_sms_status" : f === "wa" ? "cms_set_wa_status" : "cms_set_status";   // each flow's own status   // a flow's current status
 const evIn = (e, f) => (e.flow || "email") === f || (!e.flow && f === "sms" && /SMS/.test(e.note || ""));   // old shared rows that mention SMS show on both
@@ -2278,7 +2278,7 @@ function openEmail(phone, flow){
       <div class="qc"><button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>${c.email ? `<button class="btn sm" data-copy="${esc(c.email)}">📋 העתק מייל</button>` : ""}</div>
       ${stopBox(c)}${csBox(c)}
       ${phaseLine(t)}
-      <div class="wahint">💬 וואטסאפ ידני: <b>${esc(c.status)}</b> · ${FNM[OF]}: <b>${esc(ot.status)}</b>${ot.stage ? ` (שלב ${ot.stage})` : ""} · כל זרימה נפרדת, לא משתנה מכאן</div>
+      <div class="wahint">${FNM[OF]}: <b>${esc(ot.status)}</b>${ot.stage ? ` (שלב ${ot.stage})` : ""} · כל זרימה נפרדת, לא משתנה מכאן</div>
     </div>
     <div class="dbody">
       ${nx}
@@ -2359,7 +2359,7 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
   const { data: log } = await SB.from("cms_messages").select("*").eq("phone", phone);
   const pl = CMS_SEND.plan(c, stage, { log: log || [], ignoreQuiet: TESTQ(), only, flow: flow || only || "email", off: OFF() }), m = pl.msg;
   const F = pl.flow || "email";
-  const eo = pl.alone === "email", so = pl.alone === "sms", goTxt = only ? `🔁 שלח שוב: ${CH[only]}` : F === "wa" ? "🟢 שלח וואטסאפ עכשיו" : pl.channels.email && !pl.channels.sms ? "📧 שלח מייל עכשיו" : pl.channels.sms && !pl.channels.email ? "💬 שלח SMS עכשיו" : "📧💬 שלח עכשיו";
+  const eo = pl.alone === "email", so = pl.alone === "sms", goTxt = only ? `🔁 שלח שוב: ${CH[only]}` : F === "wa" ? "💬 שלח וואטסאפ עכשיו" : pl.channels.email && !pl.channels.sms ? "📧 שלח מייל עכשיו" : pl.channels.sms && !pl.channels.email ? "💬 שלח SMS עכשיו" : "📧💬 שלח עכשיו";
   const onlyName = only ? CH[only] : "";
   const li = (cls, t) => `<li class="${cls}">${cls === "er" ? "⛔" : cls === "wn" ? "⚠️" : "✓"} ${esc(t)}</li>`;
   $("#sbox").innerHTML = `
@@ -2367,16 +2367,16 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
     <div class="sg">
       <div class="sl">
         <h4>נשלח אל</h4>
-        <div>${F === "wa" ? (pl.to.wa ? "🟢 " + esc(local(pl.to.wa)) : `<span class="wn">🟢 אין מספר נייד תקין</span>`) : F === "email" ? (pl.to.email ? "📧 " + esc(pl.to.email) : `<span class="wn">📧 אין כתובת מייל תקינה</span>`) : (pl.to.sms ? "📱 " + esc(local(pl.to.sms)) : `<span class="wn">📱 אין מספר נייד תקין</span>`)}</div>
+        <div>${F === "wa" ? (pl.to.wa ? "💬 " + esc(local(pl.to.wa)) : `<span class="wn">💬 אין מספר נייד תקין</span>`) : F === "email" ? (pl.to.email ? "📧 " + esc(pl.to.email) : `<span class="wn">📧 אין כתובת מייל תקינה</span>`) : (pl.to.sms ? "📱 " + esc(local(pl.to.sms)) : `<span class="wn">📱 אין מספר נייד תקין</span>`)}</div>
         <h4>בדיקות</h4>
         <ul class="chk">${pl.errors.map(e => li("er", e)).join("")}${pl.warnings.map(w => li("wn", w)).join("")}${pl.ok && !pl.warnings.length ? li("okk", "הכל תקין") : ""}</ul>
         <h4>אחרי השליחה</h4>
         <div>${only ? `הסטטוס לא משתנה (השלב כבר נשלח), רק נרשם בהיסטוריה.` : `סטטוס ${FNM[F]}: <b>${esc(pl.statusAfter)}</b> <span class="mute">(${F === "wa" ? "המייל וה-SMS" : F === "sms" ? "המייל והוואטסאפ" : "ה-SMS והוואטסאפ"} לא משתנים)</span>`} · מועד אחרון ללקוח: <b>${esc(pl.due)}</b>${only ? " (אותו מועד)" : ""}</div>
-        ${F === "wa" ? `<h4>🟢 הודעת וואטסאפ · תבנית ${esc(m.wa.template)}</h4><div class="bub">${esc(m.wa.text)}</div>` : ""}
+        ${F === "wa" ? `<h4>💬 הודעת וואטסאפ · תבנית ${esc(m.wa.template)}</h4><div class="bub">${esc(m.wa.text)}</div>` : ""}
         ${pl.to.sms ? `<h4>💬 SMS · ${m.smsInfo.len} תווים · ${m.smsInfo.parts} ${m.smsInfo.parts === 1 ? "הודעה" : "חלקים"}</h4><div class="bub">${esc(m.sms)}</div>` : ""}
       </div>
       <div>
-        ${F === "wa" ? `<div class="empty">🟢 וואטסאפ דרך Meta (Cloud API): הנוסח של יאיר כתבנית מאושרת.<br>המייל וה-SMS נשלחים בנפרד, מהטאבים שלהם.</div>`
+        ${F === "wa" ? `<div class="empty">💬 וואטסאפ דרך Meta (Cloud API): הנוסח של יאיר כתבנית מאושרת.<br>המייל וה-SMS נשלחים בנפרד, מהטאבים שלהם.</div>`
           : pl.to.email ? `<div class="mh"><div class="mute">מאת: Smiley · מחלקת הכספים</div><div class="s">${esc(m.subject)}</div><div class="mute">${esc(m.pre)}</div>
           ${m.attach ? `<span class="att">📎 ${esc(m.attach)}</span>` : ""}</div><iframe id="sif" title="תצוגת המייל"></iframe>`
           : only === "sms" ? `<div class="empty">שליחה חוזרת של ה-SMS בלבד. המייל לא נשלח שוב.</div>`
@@ -2426,7 +2426,7 @@ async function conn(){
 // click the dot: every system, connected or not, and what is missing (no separate page)
 $("#conn").onclick = async e => {
   e.preventDefault(); await conn(); const h = HEALTH;
-  const ST = { ok: ["🟢", "מחובר"], mock: ["🟡", "דמו"], off: ["⚪", "לא מוגדר"], err: ["🔴", "תקלה"] }, a = h.activity || {};
+  const ST = { ok: ["💬", "מחובר"], mock: ["🟡", "דמו"], off: ["⚪", "לא מוגדר"], err: ["🔴", "תקלה"] }, a = h.activity || {};
   $("#sbox").innerHTML = `<div class="sh"><h3>🔌 חיבורים · מייל ו-SMS</h3><span class="sp"></span><button class="btn sm" id="sx">✕ סגירה</button></div>
     <div style="padding:14px 18px">${h.error ? `<p class="er">לא הצלחתי לבדוק: ${esc(h.error)}</p>` : `
       <div class="stg">${h.systems.map(x => `<div class="sr ${x.state === "ok" ? "done" : ""}"><b>${ST[x.state][0]}</b><div class="sx"><div><b>${esc(x.name)}</b> · ${ST[x.state][1]}${x.ms ? ` <span class="mute">${x.ms}ms</span>` : ""}</div>
@@ -2502,7 +2502,7 @@ function trackSec(R2V){
   const UN = isE ? "מייל" : isW ? "וואטסאפ" : "SMS", UNS = isE ? "מיילים" : isW ? "הודעות וואטסאפ" : "SMS";
   const X = R2V ? "2" : "", HOST = $("#trk" + (R2V ? "2" : "1")), LOGHOST = $("#trkLog" + (R2V ? "2" : "1")), TF = R2V ? TF2 : TF1, $h = q => HOST.querySelector(q), $$h = q => HOST.querySelectorAll(q);
   const TFL = R2V ? "r2" : CHN, SWK = R2V ? "email_r2" : CHN;      // 📧 page: Round 1 / Round 2 view
-  const NM = R2V ? "📧 סבב 2" : isE ? "📧 מייל" : isW ? "🟢 וואטסאפ" : "📱 SMS";
+  const NM = R2V ? "📧 סבב 2" : isE ? "📧 מייל" : isW ? "💬 וואטסאפ" : "📱 SMS";
   const now = new Date(), T = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, MSGS, now, TFL) })).filter(x => !R2V || x.t.eligible || x.t.count);
   const act = T.filter(x => !x.t.closed && !x.t.waiting), due = act.filter(x => x.t.manualDue), autoQ = act.filter(x => x.t.auto);
   const today = jday(Date.now());
@@ -2760,7 +2760,7 @@ function summary(){
   });
   if ($("#sf")) { const go = () => { if (!$("#sf").value || !$("#st").value) return; SF = $("#sf").value; ST = $("#st").value; ls("sumF", SF); ls("sumT", ST); summary(); };
     $("#sf").onchange = go; $("#st").onchange = go; }
-  const toAll = phone => { document.querySelector('.tab[data-v="all"]').click(); if (phone) { if (CASES.find(c => c.phone === phone)) openCase(phone); else toast("התיק שולם ואומת, ולכן כבר לא בשולחן"); } };
+  const toAll = phone => { document.querySelector('.tab[data-v="wab"]').click(); if (phone) openEmail(phone, "wa"); };   // 💬 וואטסאפ (Cloud API) + the customer's panel
   $("#goall").onclick = () => toAll(); $("#gotrack").onclick = () => document.querySelector('.tab[data-v="track"]').click();
   document.querySelectorAll("#vSum [data-wa]").forEach(b => b.onclick = () => toAll(b.dataset.wa));
   document.querySelectorAll("#vSum [data-em]").forEach(b => b.onclick = () => openEmail(b.dataset.em, "email"));
