@@ -1153,6 +1153,10 @@ button.kpi:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(20,22,40,
 .mstop .sure,[data-mstop].sure{background:var(--bad);color:#fff;border-color:var(--bad)}
 @media (max-width:900px){.ibx{grid-template-columns:1fr}.ibx.sel .ibl{display:none}.ibx:not(.sel) .ibp{display:none}.ibl{max-height:none}.ibp{position:static}.ibback{display:inline-flex}}
 .btn.send.sure{background:var(--bad);border-color:var(--bad);color:#fff}
+.tlogs{margin-top:22px;display:grid;gap:8px}
+.tlogd{padding:0}.tlogd>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:10px 16px;font-size:14px}
+.tlogd>summary::-webkit-details-marker{display:none}.tlogd>summary::before{content:"▸";transition:transform .15s}.tlogd[open]>summary::before{transform:rotate(90deg)}
+.tlogd[open]>summary{border-bottom:1px solid var(--line)}.tlogd .th{padding:10px 16px 0}
 .r2h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:6px 2px 10px}.r2h h2{margin:0}
 .r2sec{margin-top:28px;padding-top:18px;border-top:3px solid var(--acc)}
 .tab .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-inline-start:4px;border-radius:999px;background:var(--bad);color:#fff;font-size:11px;line-height:18px;text-align:center}
@@ -2486,15 +2490,17 @@ const STW = { delivered: "נמסר", sent: "ממתין לאישור", queued: "�
 const WHYS = m => (WHY(m).split(/[:.]/)[0] || "אחר").trim().slice(0, 60);   // short reason, for the summary chips
 const SWN = { email: "📧 מייל", sms: "📱 SMS", email_r2: "📧 סבב 2" };
 // 📧 page (05.12.2026, owner): Round 1 on top, Round 2 right under it, each with the same counters, board and sent list
+const LOGOPEN = {};                                               // which sent list is open (closed by default)
 function tracking(){
   const isE = VIEW === "track";
-  if (!$("#vTrack #trk1") || !!$("#vTrack #trk2") !== isE) $("#vTrack").innerHTML = `<div id="trk1"></div>${isE ? `<div id="trk2" class="r2sec"></div>` : ""}`;
+  // the sent lists sit at the bottom, under Round 2, as thin bars closed by default (owner, 06.12.2026)
+  if (!$("#vTrack #trk1") || !!$("#vTrack #trk2") !== isE) $("#vTrack").innerHTML = `<div id="trk1"></div>${isE ? `<div id="trk2" class="r2sec"></div>` : ""}<div class="tlogs"><div id="trkLog1"></div>${isE ? `<div id="trkLog2"></div>` : ""}</div>`;
   trackSec(false); if (isE) trackSec(true);
 }
 function trackSec(R2V){
   const CHN = VIEW === "sms" ? "sms" : VIEW === "wab" ? "wa" : "email", isE = CHN === "email", isW = CHN === "wa", OTH = isE ? "ה-SMS" : "המייל";
   const UN = isE ? "מייל" : isW ? "וואטסאפ" : "SMS", UNS = isE ? "מיילים" : isW ? "הודעות וואטסאפ" : "SMS";
-  const X = R2V ? "2" : "", HOST = $("#trk" + (R2V ? "2" : "1")), TF = R2V ? TF2 : TF1, $h = q => HOST.querySelector(q), $$h = q => HOST.querySelectorAll(q);
+  const X = R2V ? "2" : "", HOST = $("#trk" + (R2V ? "2" : "1")), LOGHOST = $("#trkLog" + (R2V ? "2" : "1")), TF = R2V ? TF2 : TF1, $h = q => HOST.querySelector(q), $$h = q => HOST.querySelectorAll(q);
   const TFL = R2V ? "r2" : CHN, SWK = R2V ? "email_r2" : CHN;      // 📧 page: Round 1 / Round 2 view
   const NM = R2V ? "📧 סבב 2" : isE ? "📧 מייל" : isW ? "🟢 וואטסאפ" : "📱 SMS";
   const now = new Date(), T = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, MSGS, now, TFL) })).filter(x => !R2V || x.t.eligible || x.t.count);
@@ -2553,9 +2559,11 @@ function trackSec(R2V){
       <div class="th"><h3>איפה כל לקוח עומד · ${NM}</h3><span class="mute">${act.length} פעילים · ${T.filter(x => x.t.waiting).length} ממתינים לאימות/בהמתנה · ${T.filter(x => x.t.closed).length} סגורים</span></div>
       <div class="tp">${cols.map((cs, s) => `<div class="tcol ${TF.col === String(s) ? "on" : ""}"><div class="tch"><b>${R2V ? (s ? `שלב ${s} · ${CMS_SEND.R2.names[s]}` : "ממתינים לסבב 2") : STG[s]}</b><span class="cnt">${cs.length}</span>${cs.filter(x => x.t.manualDue).length ? `<span class="chip bad">${cs.filter(x => x.t.manualDue).length} לשלוח</span>` : cs.filter(x => x.t.auto).length ? `<span class="chip au">⏱ ${cs.filter(x => x.t.auto).length}</span>` : ""}</div>
         <div class="tcb">${cs.map(card).join("") || `<div class="empty">אין לקוחות</div>`}</div></div>`).join("")}</div>
-    </div>` : ""}
-    <div class="card tbox" id="tlog${X}">
-      <div class="th"><h3>${UNS} שנשלחו</h3>
+    </div>` : ""}`;
+  LOGHOST.innerHTML = `
+    <details class="card tbox tlogd" id="tlog${X}" ${LOGOPEN[TFL] ? "open" : ""}>
+      <summary><b>${UNS} שנשלחו${R2V ? " · סבב 2" : isE ? " · סבב 1" : ""}</b><span class="mute">${rows.length} ${isE ? "מיילים" : "הודעות"} בטווח · ללחוץ לפתיחה</span></summary>
+      <div class="th">
         <input id="tq${X}" placeholder="🔍 שם / טלפון / 4 ספרות" value="${esc(TF.q)}">
         ${sel("tp" + X, TF.p, CAL)}
         ${sel("tst" + X, TF.st, isE ? [["", "כל הסטטוסים"], ["delivered", "נמסר"], ["sent", "נשלח, ממתין"], ["failed", "נכשל / חזר"], ["bounced", "מייל חזר"]] : [["", "כל הסטטוסים"], ["delivered", "נמסר"], ["sent", "ממתין לאישור"], ["failed", "לא נמסר"]])}
@@ -2570,12 +2578,13 @@ function trackSec(R2V){
         <td>${WHY(m) ? `<span class="${isE ? "er" : "mute"}" style="font-size:12px" title="${esc(m.error || "")}">${esc(WHY(m))}</span>` : ""}${BAD.has(m) && RSB(m.phone, m.stage, CHN) ? "<br>" + RSB(m.phone, m.stage, CHN) : ""}</td>
         <td>${esc(m.due || "")}</td></tr>`).join("") || `<tr><td colspan="7" class="mute">אין ${UNS} בטווח הזה.</td></tr>`}
       </table></div>
-    </div>`;
+    </details>`;
+  const LG = $("#tlog" + X); LG.ontoggle = () => { LOGOPEN[TFL] = LG.open; };
   const re = () => { tracking(); };
-  $h("#tq" + X).oninput = e => { TF.q = e.target.value; re(); const i = $("#tq" + X); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
-  $h("#tp" + X).onchange = e => { TF.p = e.target.value; re(); };
-  $h("#tst" + X).onchange = e => { TF.st = e.target.value; re(); };
-  const toLog = () => $("#tlog" + X).scrollIntoView({ behavior: "smooth" });
+  $("#tq" + X).oninput = e => { TF.q = e.target.value; re(); const i = $("#tq" + X); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+  $("#tp" + X).onchange = e => { TF.p = e.target.value; re(); };
+  $("#tst" + X).onchange = e => { TF.st = e.target.value; re(); };
+  const toLog = () => { LOGOPEN[TFL] = true; const l = $("#tlog" + X); l.open = true; l.scrollIntoView({ behavior: "smooth" }); };
   $$h("[data-tf]").forEach(b => b.onclick = () => {
     const k = b.dataset.tf;
     if (k === "failed") { Object.assign(TF, { st: "failed", p: "" }); re(); return toLog(); }
@@ -2597,6 +2606,8 @@ function trackSec(R2V){
     SW[ch] = to; toast(`${SWN[ch]} ${to ? "הופעל" : "כובה"} לכל השליחות`); tracking();
   });
   $$h("[data-tsend]").forEach(b => b.onclick = e => { e.stopPropagation(); const [p, s] = b.dataset.tsend.split("|"); openSend(p, Number(s), undefined, CHN); });
+  LOGHOST.querySelectorAll("[data-resend]").forEach(b => { b.onclick = e => { e.stopPropagation(); const [p, s, ch] = b.dataset.resend.split("|"); openSend(p, Number(s), ch, ch); }; });
+  LOGHOST.querySelectorAll("[data-open]").forEach(r => r.onclick = () => openEmail(r.dataset.open, CHN));
   $$h("[data-resend]").forEach(b => { if (!b.closest("#epb")) b.onclick = e => { e.stopPropagation(); const [p, s, ch] = b.dataset.resend.split("|"); openSend(p, Number(s), ch, ch); }; });
   $$h("[data-open]").forEach(r => r.onclick = () => openEmail(r.dataset.open, CHN));
 }
