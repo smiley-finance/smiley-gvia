@@ -196,6 +196,24 @@
     return { len, parts: len <= one ? 1 : Math.ceil(len / part), enc: gsm ? "GSM" : "UCS-2", one };
   }
 
+  // ---------- 🟢 WhatsApp (Cloud API, 06.12.2026): Yair's SMS texts (the version that does not point to an email), ----------
+  // sent as Meta-approved templates. Meta keeps the fixed words; we only fill the {{n}} values below, in this order.
+  // Meta does not allow a template body to END with a value, so the link is followed by "תודה, Smiley" (to confirm with Yair).
+  // Template names in Meta = WA_TEMPLATES[stage] (secret WA_TPL_<n> can override), language "he".
+  const WA_TEMPLATES = { 1: "smiley_stage_1", 2: "smiley_stage_2", 3: "smiley_stage_3", 4: "smiley_stage_4" };
+  const WA_BODY = {
+    1: "Smiley: שלום {{1}}, חוב פתוח על שמך בסך {{2}} (הזמנה {{3}}). לתשלום מאובטח עד {{4}}:\n{{5}}\n\nתודה, Smiley",
+    2: "Smiley: תזכורת, החוב בסך {{1}} לא הוסדר. לתשלום עד {{2}}:\n{{3}}\n\nתודה, Smiley",
+    3: "Smiley: נשלח אליך מכתב התראה רשמי בנוגע לחוב בסך {{1}}. להסדרה עד {{2}}:\n{{3}}\n\nתודה, Smiley",
+    4: "Smiley: נותרו {{1}} להסדרת החוב בסך {{2}}. אחרי {{3}} לא תישלח פנייה נוספת:\n{{4}}\n\nתודה, Smiley",
+  };
+  function wa(c, stage, ctx) {
+    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
+    const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
+    const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
+    return { template: WA_TEMPLATES[stage], lang: "he", params, text };
+  }
+
   function render(c, stage, ctx) {
     ctx = Object.assign({ hasEmail: !!c.email }, ctx);
     const s = blocks(c, stage, ctx);
@@ -204,8 +222,8 @@
       + `\n\n--\nלכל שאלה אפשר להשיב למייל הזה.\nSmiley · מחלקת הכספים · ${SITE}`;
     const sm = sms(c, stage, ctx);
     return { stage, name: NAMES[stage], subject: s.subject, pre: s.pre, html, text, attach: s.attach || null,
-             sms: sm, smsInfo: segs(sm), statusAfter: STATUS_AFTER[stage] };
+             sms: sm, smsInfo: segs(sm), wa: wa(c, stage, ctx), statusAfter: STATUS_AFTER[stage] };
   }
 
-  root.CMS_T = { render, segs, NAMES, STATUS_AFTER, local };
+  root.CMS_T = { render, segs, wa, WA_BODY, WA_TEMPLATES, NAMES, STATUS_AFTER, local };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -45,7 +45,7 @@
         const src = table === "cms_cases"     // real server: its own table. Here: read from the mock cases
           ? DB.cases.map(c => ({ phone: c.phone, email_status: c.email_status || "חדש", email_touched_at: c.email_touched_at || null, email_last_at: c.email_last_at || null,
               sms_status: c.sms_status || null, sms_touched_at: c.sms_touched_at || null, sms_last_at: c.sms_last_at || null,
-              cs_forwarded_at: c.cs_forwarded_at || null, cs_forwarded_by: c.cs_forwarded_by || null }))
+              cs_forwarded_at: c.cs_forwarded_at || null, cs_forwarded_by: c.cs_forwarded_by || null, wa_status: c.wa_status || null, wa_touched_at: c.wa_touched_at || null, wa_last_at: c.wa_last_at || null }))
           : DB[TABLES[table]] || [];
         let rows = clone(src).filter(r => f.every(fn => fn(r)));
         o.forEach(([k, d]) => rows.sort((a, b) => String(a[k] ?? "").localeCompare(String(b[k] ?? "")) * d));
@@ -193,6 +193,7 @@
         if (args.p_kind) { r.kind = args.p_kind; r.kind_by = "agent@mock.test"; }
         if (args.p_handled !== null && args.p_handled !== undefined) { r.handled_at = args.p_handled ? new Date().toISOString() : null; r.handled_by = args.p_handled ? "agent@mock.test" : null; } }
         save(); return wait({ error: null }); }
+      if (name === "cms_set_wa_status") { const c = DB.cases.find(x => x.phone === args.p_phone); if (c) { c.wa_status = args.p_status; c.wa_last_at = new Date().toISOString(); DB.cms_events = DB.cms_events || []; DB.cms_events.push({ phone: c.phone, status: args.p_status, note: args.p_note, flow: "wa", at: c.wa_last_at }); } save(); return wait({ error: null }); }
       if (name === "cms_set_status") { const e = setEmailStatus(args.p_phone, args.p_status, args.p_note); save(); return wait({ error: e }); }
       if (name === "cms_set_cs_forward") { const c = DB.cases.find(x => x.phone === args.p_phone); if (c) { c.cs_forwarded_at = args.p_on ? new Date().toISOString() : null; c.cs_forwarded_by = args.p_on ? "agent@mock.test" : null; } save(); return wait({ error: null }); }
       if (name === "cms_send") return wait(cmsSend(args), 600);

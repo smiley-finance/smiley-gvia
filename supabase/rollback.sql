@@ -1,4 +1,8 @@
 -- CMS: remove everything the CMS added. coll_* tables and the WhatsApp flow are not touched.
+-- WhatsApp Cloud API (20261206000016): turn it off and remove its columns (only if no WhatsApp message was ever sent)
+delete from public.cms_switches where channel = 'wa';
+drop function if exists public.cms_set_wa_status(text, text, text);
+alter table if exists public.cms_cases drop column if exists wa_status, drop column if exists wa_touched_at, drop column if exists wa_last_at;
 -- email Round 2 (20261205000015): stop Round 2 and remove its columns (Round 1 rows have round = null and are not touched)
 delete from public.cms_switches where channel = 'email_r2';
 alter table public.cms_switches drop constraint if exists cms_switches_channel_check;
