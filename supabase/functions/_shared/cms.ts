@@ -181,20 +181,23 @@ export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
 
 // ---------- 🟢 WhatsApp (Cloud API): send one stage to one customer, same steps as sendStage ----------
 export async function sendWaStage(sb: SupabaseClient, c: Case, stage: number,
-  o: { log: Case[]; now: Date; auto: boolean; by: string | null; ignoreQuiet?: boolean; only?: "wa" }) {
-  if (!sendingOn) return { ok: false, errors: ["השליחה כבויה בשרת (CMS_SENDING לא מופעל). שום הודעה לא יוצאת."], warnings: [], stage, sent: [], failed: [] };
+  o: { log: Case[]; now: Date; auto: boolean; by: string | null; ignoreQuiet?: boolean; only?: "wa"; manual?: boolean }) {
+  // o.manual (💬 manual mode): the clicker already sent Yair's text from the business phone; we only LOG it (no Meta call)
+  if (o.manual && (!R.WA_MANUAL || o.auto || !o.by)) return { ok: false, errors: ["רישום ידני רק בלחיצה של נציג, במצב ידני"], warnings: [], stage, sent: [], failed: [] };
+  if (!sendingOn && !o.manual) return { ok: false, errors: ["השליחה כבויה בשרת (CMS_SENDING לא מופעל). שום הודעה לא יוצאת."], warnings: [], stage, sent: [], failed: [] };
   const plan = R.plan(c, stage, { log: o.log, now: o.now, ignoreQuiet: !!o.ignoreQuiet && testMode, only: o.only, flow: "wa", off: await switchesOff(sb) });
-  if (plan.channels.wa && !waReady()) plan.errors.push("הוואטסאפ עוד לא מחובר (חסרים WA_TOKEN / WA_PHONE_ID)");
-  if (plan.channels.wa && !allowed(c.phone)) plan.errors.push("מצב בדיקה: הטלפון לא ברשימת הבדיקה (CMS_TEST_TO)");
+  if (plan.channels.wa && !o.manual && !waReady()) plan.errors.push("הוואטסאפ עוד לא מחובר (חסרים WA_TOKEN / WA_PHONE_ID)");
+  if (plan.channels.wa && !o.manual && !allowed(c.phone)) plan.errors.push("מצב בדיקה: הטלפון לא ברשימת הבדיקה (CMS_TEST_TO)");
   if (plan.errors.length) return { ok: false, errors: plan.errors, warnings: plan.warnings, stage, sent: [], failed: [] };
   const w = plan.msg.wa;
   // 1. claim: the unique index refuses a second copy of this stage
-  const { data: ins, error } = await sb.from("cms_messages").insert({ phone: c.phone, stage, channel: "wa", to: c.phone, subject: w.template,
-    body: w.text, due: plan.due, auto: o.auto, by_email: o.by }).select("id").single();
+  const { data: ins, error } = await sb.from("cms_messages").insert({ phone: c.phone, stage, channel: "wa", to: c.phone, subject: o.manual ? "📲 ידני" : w.template,
+    body: o.manual ? w.manual : w.text, due: plan.due, auto: o.auto, by_email: o.by, ...(o.manual ? { status: "sent" } : {}) }).select("id").single();
   if (error) return { ok: false, errors: [error.code === "23505" ? `שלב ${stage} כבר נשלח בוואטסאפ (או נשלח ממש עכשיו)` : "שגיאת שרת: " + error.message], warnings: [], stage, sent: [], failed: [] };
   // 2. send
   let ok = false, why = "";
-  try {
+  if (o.manual) ok = true;
+  else try {
     const id = await sendWa(c.phone, stage, w);                 // "sent" until Meta's delivery report (cms-wa-hook)
     await sb.from("cms_messages").update({ status: "sent", provider_id: id, updated_at: new Date().toISOString() }).eq("id", ins.id);
     ok = true;
@@ -210,7 +213,7 @@ export async function sendWaStage(sb: SupabaseClient, c: Case, stage: number,
   } else if (ok) await sb.from("cms_cases").update({ wa_last_at: now, updated_at: now }).eq("phone", c.phone);
   if (ok) await markClicker(sb, c.phone, o.by);
   await sb.from("cms_events").insert({ phone: c.phone, status: ok && !o.only ? plan.statusAfter : plan.flowStatus, by_email: o.by, flow: "wa",
-    note: ok ? `${o.auto ? "⏱ נשלח אוטומטית · " : ""}🟢 ${o.only ? "🔁 " : ""}שלב ${stage} נשלח בוואטסאפ · מועד אחרון ${plan.due}` : `⚠ שלב ${stage}: הוואטסאפ נכשל (${why})` });
+    note: ok ? `${o.auto ? "⏱ נשלח אוטומטית · " : ""}💬 ${o.only ? "🔁 " : ""}שלב ${stage} נשלח בוואטסאפ${o.manual ? " (ידני, מהטלפון)" : ""} · מועד אחרון ${plan.due}` : `⚠ שלב ${stage}: הוואטסאפ נכשל (${why})` });
   return { ok, errors: ok ? [] : [why], warnings: plan.warnings, stage, sent: ok ? ["wa"] : [], failed: ok ? [] : ["wa"],
            statusAfter: ok ? plan.statusAfter : plan.flowStatus, due: plan.due, flow: "wa" };
 }

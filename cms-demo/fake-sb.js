@@ -89,6 +89,12 @@
     const plan = root.CMS_SEND.plan(c, p_stage, { log: DB.messages, ignoreQuiet: !!p_ignore_quiet, flow: p_flow, only: p_only });
     if (!plan.ok) return { data: plan, error: { message: plan.errors.join(" · ") } };
     const at = new Date().toISOString(), m = plan.msg, rows = [];
+    if (p_flow === "wa") {                                          // 💬 manual mode: log the stage the agent sent from the phone
+      DB.messages.push({ id: NEXT_ID++, phone: c.phone, stage: p_stage, channel: "wa", to: c.phone, subject: "📲 ידני", body: m.wa.manual, due: plan.due, status: "sent", error: null, at });
+      c.wa_status = plan.statusAfter; c.wa_touched_at = c.wa_touched_at || at; c.wa_last_at = at;
+      DB.cms_events.push({ phone: c.phone, status: plan.statusAfter, at, flow: "wa", note: `💬 שלב ${p_stage} נשלח בוואטסאפ (ידני, מהטלפון)` });
+      save(); return { data: Object.assign({}, plan, { sent: ["wa"] }), error: null };
+    }
     if (plan.channels.email) rows.push({ id: NEXT_ID++, phone: c.phone, stage: p_stage, channel: "email", to: c.email, subject: m.subject,
       body: m.text, attach: m.attach, due: plan.due, status: "sent", error: null, at, auto: !!p_auto });
     if (plan.channels.sms) rows.push({ id: NEXT_ID++, phone: c.phone, stage: p_stage, channel: "sms", to: c.phone, subject: "",
@@ -213,6 +219,11 @@
         return wait({ data: Object.assign({ ok: !r.error, sent: [], failed: [] }, r.data || {}, r.error ? { ok: false, error: r.error.message } : {}), error: null }, 600);
       }
       if (name === "cms-health") return wait({ data: health(), error: null }, 300 + Math.random() * 300);
+      if (name === "cms-reply-send" && b.log_wa) {               // 💬 manual: a clicker logs what the customer wrote
+        DB.replies = DB.replies || []; const r = { id: 900 + DB.replies.length, msg_id: "wa:m:" + Date.now(), phone: b.log_wa.phone, from_email: null, subject: "💬 וואטסאפ",
+          snippet: b.log_wa.text, kind: b.log_wa.kind || "other", kind_by: "agent@mock.test", at: new Date().toISOString(), handled_at: null, replied_at: null };
+        DB.replies.unshift(r); save(); return wait({ data: { ok: true, reply: r }, error: null }, 400);
+      }
       if (name === "cms-reply-send") {                           // play cms-reply-send: mark the reply sent (no real email)
         const r = (DB.replies || []).find(x => x.id === b.reply_id);
         if (!r) return wait({ data: { ok: false, error: "התשובה לא נמצאה" }, error: null }, 400);

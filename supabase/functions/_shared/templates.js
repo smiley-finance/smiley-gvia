@@ -211,7 +211,8 @@
     const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
-    return { template: WA_TEMPLATES[stage], lang: "he", params, text };
+    // manual = Yair's SMS text exactly as he wrote it (the "תודה, Smiley" ending is only there because Meta needs it)
+    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: text.replace(/\n\nתודה, Smiley$/, "") };
   }
 
   function render(c, stage, ctx) {
