@@ -10,6 +10,7 @@
 //    threading works, guarded by the server key. It touches no customer and no CMS_TEST_TO.
 import { admin, agent, json, loadCase, env, sendingOn, testMode, isTestRecipient, switchesOff, REPLIES } from "../_shared/cms.ts";
 import { sendEmail, sendEmailReply, emailReady } from "../_shared/email.ts";
+import { sendWaReply, waReady } from "../_shared/wa.ts";
 
 const esc = (s: string) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 // plain-text reply -> clean RTL HTML: escape, turn URLs into links, keep line breaks. An image (if any) rides inline via cid.
@@ -58,6 +59,7 @@ Deno.serve(async (req) => {
   const { data: reply } = await sb.from("cms_replies").select("*").eq("id", id).maybeSingle();
   if (!reply) return json(req, { ok: false, error: "התשובה לא נמצאה" });
   if (reply.replied_at) return json(req, { ok: false, error: "כבר נשלחה תשובה לפנייה הזו" });
+  if (String(reply.msg_id || "").startsWith("wa:")) return waReplySend(sb, req, reply, body, by);   // 💬 a WhatsApp reply is answered in WhatsApp
   if (!reply.from_email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reply.from_email)) return json(req, { ok: false, error: "אין כתובת מייל תקינה לפנייה" });
   if (!reply.msg_id) return json(req, { ok: false, error: "חסר מזהה הודעה לשרשור" });
   if (!reply.phone) return json(req, { ok: false, error: "הפנייה לא שויכה ללקוח — יש לענות ב-Gmail" });
@@ -105,3 +107,40 @@ Deno.serve(async (req) => {
     return json(req, { ok: false, error: "שליחה נכשלה: " + String((e as Error).message || e).slice(0, 200) });
   }
 });
+
+// 💬 answer a WhatsApp reply in WhatsApp (06.12.2026). Same locks as email: Yair's locked text for the kind (built here,
+// never from the browser), main switch, atomic claim, release on failure. Meta allows a free reply only within 24 h
+// of the customer's LAST WhatsApp message, so that is checked first.
+// deno-lint-ignore no-explicit-any
+async function waReplySend(sb: any, req: Request, reply: any, body: any, by: string) {
+  const id = reply.id;
+  if (!reply.phone) return json(req, { ok: false, error: "הפנייה לא שויכה ללקוח" });
+  const { data: last } = await sb.from("cms_replies").select("at").eq("phone", reply.phone).like("msg_id", "wa:%").order("at", { ascending: false }).limit(1);
+  const lastAt = last && last[0] ? new Date(last[0].at).getTime() : 0;
+  if (Date.now() - lastAt > 24 * 3600e3) return json(req, { ok: false, error: "עברו 24 שעות מההודעה האחרונה של הלקוח בוואטסאפ: Meta לא מאפשרים תשובה חופשית" });
+  const c = await loadCase(sb, reply.phone);
+  if (!c) return json(req, { ok: false, error: "התיק לא נמצא" });
+  const sendKind = (typeof body.kind === "string" && body.kind.trim()) ? body.kind.trim() : reply.kind;
+  const built = REPLIES.build(c, sendKind);
+  if (!built) return json(req, { ok: false, error: "אין תשובה מוכנה לסוג הזה" });
+  if (!sendingOn) return json(req, { ok: false, error: "השליחה כבויה (CMS_SENDING)" });
+  const off = await switchesOff(sb);
+  if (off.wa) return json(req, { ok: false, error: "הוואטסאפ כבוי במתג הראשי" });
+  if (testMode && !isTestRecipient(reply.phone)) return json(req, { ok: false, error: "מצב בדיקה: המספר אינו ברשימת הבדיקה" });
+  if (!waReady()) return json(req, { ok: false, error: "הוואטסאפ לא מחובר בשרת" });
+  const now = new Date().toISOString();
+  const { data: claimed, error: claimErr } = await sb.from("cms_replies")
+    .update({ replied_at: now, replied_by: by }).eq("id", id).is("replied_at", null).select("id");
+  if (claimErr) return json(req, { ok: false, error: "לא ננעל לשליחה: " + claimErr.message });
+  if (!claimed || !claimed.length) return json(req, { ok: false, error: "כבר נשלחה תשובה לפנייה הזו" });
+  try {
+    const msgId = await sendWaReply(reply.phone, built.body, built.image || undefined);
+    await sb.from("cms_replies").update({ reply_msg_id: "wa:" + msgId, handled_at: reply.handled_at || now, handled_by: reply.handled_by || by }).eq("id", id);
+    await sb.from("cms_replies").update({ handled_at: now, handled_by: by }).eq("phone", reply.phone).is("handled_at", null);
+    await sb.from("cms_runs").insert({ kind: "reply", sent: 1, note: `💬 תשובה בוואטסאפ (${sendKind}) נשלחה ללקוח · ${by}` });
+    return json(req, { ok: true, reply_msg_id: msgId });
+  } catch (e) {
+    await sb.from("cms_replies").update({ replied_at: null, replied_by: null }).eq("id", id);
+    return json(req, { ok: false, error: "שליחה נכשלה: " + String((e as Error).message || e).slice(0, 200) });
+  }
+}
