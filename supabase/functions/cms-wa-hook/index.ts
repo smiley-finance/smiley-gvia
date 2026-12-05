@@ -48,7 +48,7 @@ Deno.serve(async (req) => {
       const phone = String(m.from || "").replace(/\D/g, "");
       const text = m.type === "text" ? String(m.text?.body || "") : m.type === "button" ? String(m.button?.text || "") : `[${m.type}]`;
       const { data: known } = await sb.from("coll_cases").select("phone").eq("phone", phone).maybeSingle();
-      await sb.from("cms_replies").upsert({ msg_id: "wa:" + m.id, phone: known ? phone : null, from_email: null, subject: "🟢 וואטסאפ",
+      await sb.from("cms_replies").upsert({ msg_id: "wa:" + m.id, phone: known ? phone : null, from_email: null, subject: "💬 וואטסאפ",
         snippet: text.slice(0, 500), kind: IN ? IN.classify(text) : "other", at: new Date(Number(m.timestamp) * 1000 || Date.now()).toISOString() },
         { onConflict: "msg_id", ignoreDuplicates: true });
     }

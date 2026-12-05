@@ -28,6 +28,9 @@
     ].map(([kind, i, snippet, paused], n) => ({ id: n + 1, msg_id: `<mock-${n + 1}@example.test>`, phone: i < 0 ? null : P(i) || null,
       from_email: i < 0 ? "someone@example.test" : (DB.cases[i] && DB.cases[i].email) || "x@example.test", subject: "Re: חוב פתוח",
       snippet, kind, kind_by: null, at: ago(n > 8 ? n - 8.7 : n * 3 + 1), handled_at: n === 8 ? ago(1) : null, handled_by: n === 8 ? "agent@mock.test" : null }));
+    // 💬 invented WhatsApp replies (msg_id "wa:…", no email), as cms-wa-hook stores them
+    [["paid", 0, "שילמתי אתמול, אפשר לבדוק?", 3], ["pay", 2, "אפשר לקבל שוב את הקישור לתשלום?", 30]].forEach(([kind, i, snippet, h], n) =>
+      DB.replies.push({ id: 500 + n, msg_id: "wa:mock" + n, phone: P(i) || null, from_email: null, subject: "💬 וואטסאפ", snippet, kind, kind_by: null, at: ago(h), handled_at: null, handled_by: null }));
   }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} };
   const TABLES = { coll_cases: "cases", coll_events: "events", coll_payments: "payments", coll_payouts: "payouts", coll_admins: "admins", cms_messages: "messages", cms_events: "cms_events", cms_replies: "replies", cms_runs: "runs" };

@@ -1105,7 +1105,7 @@ button.kpi:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(20,22,40,
 .dhead .phl{margin-top:8px}.dhead .phl span{font-size:13px;padding:3px 10px}
 .tc .tn.au{color:var(--acc);font-size:12px}
 .chip.au{background:var(--accbg);color:var(--acc);font-weight:700}
-#vInbox{display:flex;flex-direction:column;gap:10px}
+.inbsec{display:flex;flex-direction:column;gap:10px;margin-top:22px}
 .ib1{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.ib1 select{font:inherit;font-size:13px;padding:3px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:inherit}
 .ib-txt{white-space:pre-wrap;margin:10px 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--line) 35%,transparent);font-size:14px;max-height:180px;overflow:auto}
 .ib-sug{margin:6px 0 10px}.ib.done{opacity:.6}.ib-k{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -1394,7 +1394,7 @@ header .btn:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255
       <div class="ng wa"><div class="nb">
         </div></div>
       <div class="ng em"><div class="nb">
-        <button class="tab" data-v="track">📧 מייל</button><button class="tab" data-v="inbox">📥 תשובות <span class="cnt hide" id="inbN"></span><span class="cnt ret hide" id="inbR" title="חזרו אחרי שענינו"></span></button><button class="tab" data-v="sms">📱 SMS</button><button class="tab" data-v="wab">💬 וואטסאפ</button></div></div>
+        <button class="tab" data-v="track">📧 מייל <span class="cnt hide" id="inbN"></span><span class="cnt ret hide" id="inbR" title="חזרו אחרי שענינו"></span></button><button class="tab" data-v="sms">📱 SMS</button><button class="tab" data-v="wab">💬 וואטסאפ <span class="cnt hide" id="inbW"></span></button></div></div>
       <div class="ng"><div class="nb">
         <button class="tab" data-v="pay">עמלות ושכר</button></div></div>
     </nav>
@@ -1424,7 +1424,7 @@ header .btn:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255
     <div id="vTrack" class="hide"></div>
     <div id="vSum" class="hide"></div>
     <div id="vCust" class="hide"></div>
-    <div id="vInbox" class="hide"></div>
+    
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -1506,8 +1506,8 @@ async function start(){
   }
   mode();
   STATUSES.forEach(s => $("#fs").insertAdjacentHTML("beforeend", `<option>${s}</option>`));
-  const v = ls("view") === "all" ? "wab" : ls("view");         // open on the tab used last time (the old manual WhatsApp tab is gone: -> 💬 וואטסאפ)
-  if (["sum", "cust", "pay", "track", "sms", "wab", "inbox"].includes(v)) { VIEW = v; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v)); }
+  const v = ls("view") === "all" ? "wab" : ls("view") === "inbox" ? "track" : ls("view");   // 📥 replies now live inside 📧 / 💬         // open on the tab used last time (the old manual WhatsApp tab is gone: -> 💬 וואטסאפ)
+  if (["sum", "cust", "pay", "track", "sms", "wab"].includes(v)) { VIEW = v; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v)); }
   $("#srt").value = SORT;
   await load();
   live();
@@ -1713,10 +1713,9 @@ function render(){
   if (isWa || VIEW === "pay") kpis();
   if (isWa) waLog();
   $("#vTrack").classList.toggle("hide", VIEW !== "track" && VIEW !== "sms" && VIEW !== "wab"); $("#vSum").classList.toggle("hide", VIEW !== "sum"); $("#vCust").classList.toggle("hide", VIEW !== "cust");
-  $("#vInbox").classList.toggle("hide", VIEW !== "inbox"); inboxCount();
+  inboxCount();
   $("#kpis").classList.toggle("hide", VIEW === "track" || VIEW === "sms" || VIEW === "wab" || VIEW === "sum" || VIEW === "cust" || VIEW === "inbox");
   if (VIEW !== "all") $("#kpis").classList.remove("tk");   // these tabs have their own counters
-  if (VIEW === "inbox") { $("#vCases").classList.add("hide"); $("#vPay").classList.add("hide"); document.body.classList.remove("wide"); return inbox(); }
   if (VIEW === "cust") { $("#vCases").classList.add("hide"); $("#vPay").classList.add("hide"); document.body.classList.remove("wide"); return customers(); }
   if (VIEW === "sum") { $("#vCases").classList.add("hide"); $("#vPay").classList.add("hide"); document.body.classList.remove("wide"); return summary(); }
   if (VIEW === "track" || VIEW === "sms" || VIEW === "wab") { $("#vCases").classList.add("hide"); $("#vPay").classList.add("hide"); document.body.classList.remove("wide"); return tracking(); }
@@ -1840,10 +1839,12 @@ const RK = {
 const GMSG = id => `https://mail.google.com/mail/?authuser=collections@try-smiley.com#search/${encodeURIComponent("rfc822msgid:" + String(id || "").replace(/[<>]/g, ""))}`;
 // group all replies by customer and work out each one's state. Shared by the 📥 page and the nav badge so both agree.
 // state: open = unhandled, we never answered · returned = we answered and the customer wrote AGAIN · answered = we replied, nothing new · handled = marked ✓ by hand
-function inboxGroups(){
+const RCH = r => String(r.msg_id || "").startsWith("wa:") ? "wa" : "email";   // a reply's channel (cms-wa-hook stores WhatsApp ids as "wa:…")
+const ICH = () => VIEW === "wab" ? "wa" : "email";                 // which replies the open tab shows
+function inboxGroups(ch = ICH()){
   const caseOf = r => r.phone && ALLCASES.find(c => c.phone === r.phone);
   const map = new Map();
-  REPLIES.forEach(r => { const k = r.phone || "e:" + (r.from_email || r.id); if (!map.has(k)) map.set(k, []); map.get(k).push(r); });
+  REPLIES.filter(r => RCH(r) === ch).forEach(r => { const k = r.phone || "e:" + (r.from_email || r.id); if (!map.has(k)) map.set(k, []); map.get(k).push(r); });
   return [...map].map(([k, rs]) => { rs.sort((a, b) => b.at.localeCompare(a.at));
     const c = caseOf(rs[0]), op = rs.filter(r => !r.handled_at);
     const answeredAt = rs.reduce((m, r) => r.replied_at && r.replied_at > m ? r.replied_at : m, "");
@@ -1855,7 +1856,9 @@ function inboxGroups(){
 }
 function inboxCount(){
   const b = $("#inbN"); if (!b) return;
-  const g = inboxGroups(), waiting = g.filter(x => x.state === "open" && !x.paid).length, returned = g.filter(x => x.returned && !x.paid).length;   // waiting excludes customers who already paid
+  const gw = inboxGroups("wa").filter(x => x.state === "open" && !x.paid).length, bw = $("#inbW");
+  if (bw) { bw.textContent = gw; bw.classList.toggle("hide", !gw); }
+  const g = inboxGroups("email"), waiting = g.filter(x => x.state === "open" && !x.paid).length, returned = g.filter(x => x.returned && !x.paid).length;   // waiting excludes customers who already paid
   b.textContent = waiting; b.classList.toggle("hide", !waiting);
   const br = $("#inbR"); if (br) { br.textContent = "🔁 " + returned; br.classList.toggle("hide", !returned); }
 }
@@ -1893,9 +1896,9 @@ async function setStop(phone, on){
   load(true);
 }
 function rerenderOpen(){
-  if (VIEW === "inbox") inbox();
+  if (VIEW === "track" || VIEW === "wab") inbox();
   if (EP && !$("#ep").classList.contains("hide")) openEmail(EP, EF);
-  if (SEL && VIEW !== "inbox" && typeof openCase === "function" && CASES.some(x => x.phone === SEL)) openCase(SEL, true);
+  if (SEL && typeof openCase === "function" && CASES.some(x => x.phone === SEL)) openCase(SEL, true);
   if (VIEW === "cust") customers();
 }
 document.addEventListener("click", e => {                          // one handler for every 🔕 button (inbox, case panel, email panel)
@@ -1937,6 +1940,8 @@ document.addEventListener("click", e => {
 // ---------- the 📥 page: one line per customer (all their replies together), filters + search on top, details on the side ----------
 let IG = null, IK = "", IQ = "", IS = "new";   // IS: list order — "new" (recent/returned-first) or "amount" (biggest debt first)
 function inbox(){
+  const IH = $("#trkInb"); if (!IH) return;
+  const WA = ICH() === "wa", CHL = WA ? "💬 וואטסאפ" : "📧 מייל";
   const when = iso => { const d = new Date(iso), t = new Date();
     return d.toDateString() === t.toDateString() ? "היום " + d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })
       : d.toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); };
@@ -1972,15 +1977,17 @@ function inbox(){
       : rep ? `${rep[2] ? `<img class="shot" src="${rep[2]}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${rep[2]}"><button class="btn sm" data-img="${rep[2]}">העתק תמונה</button>` : ""}<pre>${esc(rep[1])}</pre>
           <div class="btns" style="margin:0">
             ${top.replied_at ? `<span class="chip ok">✉️ נשלחה תשובה${top.replied_by ? " · " + esc(top.replied_by) : ""} · ${when(top.replied_at)}</span>`
+              : WA ? (Date.now() - new Date(g.last.at) > 864e5 ? `<span class="chip">⏱ עברו 24 שעות מההודעה האחרונה של הלקוח: Meta לא מאפשרים תשובה חופשית</span>`
+                : SW.wa ? `<button class="btn send" data-send="${top.id}">💬 שלח תשובה בוואטסאפ</button>` : `<span class="chip">💬 הוואטסאפ כבוי במתג — לא ניתן לשלוח מכאן</span>`)
               : SW.email ? `<button class="btn send" data-send="${top.id}">✉️ שלח תשובה במייל</button>`
               : `<span class="chip">📧 המייל כבוי במתג — לא ניתן לשלוח מכאן</span>`}
-            <button class="btn p" data-copy="${esc(rep[1])}">📋 העתק תשובה</button><a class="btn" href="${GMSG(top.msg_id)}" target="_blank">📬 ב-Gmail</a></div>
-          <div class="hint">שליחה יוצאת מ-collections@ לתוך אותה שיחה במייל (לא מייל חדש)${rep[2] ? ", עם התמונה המצורפת" : ""}. התשובה נעולה לנוסח של יאיר. לא משנה סטטוס או טיימר.</div>`
+            <button class="btn p" data-copy="${esc(rep[1])}">📋 העתק תשובה</button>${WA ? "" : `<a class="btn" href="${GMSG(top.msg_id)}" target="_blank">📬 ב-Gmail</a>`}</div>
+          <div class="hint">${WA ? `שליחה יוצאת בוואטסאפ של העסק, לאותה שיחה${rep[2] ? ", עם התמונה" : ""}. אפשר רק עד 24 שעות מההודעה האחרונה של הלקוח.` : `שליחה יוצאת מ-collections@ לתוך אותה שיחה במייל (לא מייל חדש)${rep[2] ? ", עם התמונה המצורפת" : ""}.`} התשובה נעולה לנוסח של יאיר. לא משנה סטטוס או טיימר.</div>`
       : `<div class="mute">${top.kind === "call" ? `📞 אין תשובה מוכנה: הלקוח ביקש שיחזרו אליו. <button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>` : top.kind === "sub" ? "אין תשובת מנוי בתיק הזה (לא תיק מנוי). לבדיקה ידנית." : "אין תשובה מוכנה לסוג הזה. לקרוא ולהחליט, או לבחור סוג אחר בהודעה."}</div>`;
     return `<div class="card ibd">
       <div class="ibh"><button class="btn sm ibback" data-ig="">→ לרשימה</button>
         <h2>${esc(g.name)}</h2>${c ? `<span class="mute">${esc(c.total)}${c.kind === "sub" ? " · מנוי" : ""} · ${(c.orders || []).map(o => esc(o.order)).join(", ")}</span>` : ""}</div>
-      <div class="btns">${c ? `<button class="btn sm" data-ibo="${c.phone}">📂 פתח תיק</button>` : ""}<a class="btn sm" href="${GMSG(g.last.msg_id)}" target="_blank">📬 פתח ב-Gmail</a>${c && c.payment_link ? `<button class="btn sm" data-copy="${esc(c.payment_link)}">🔗 העתק קישור תשלום</button>` : ""}
+      <div class="btns">${c ? `<button class="btn sm" data-ibo="${c.phone}">📂 פתח תיק</button>` : ""}${WA ? "" : `<a class="btn sm" href="${GMSG(g.last.msg_id)}" target="_blank">📬 פתח ב-Gmail</a>`}${c && c.payment_link ? `<button class="btn sm" data-copy="${esc(c.payment_link)}">🔗 העתק קישור תשלום</button>` : ""}
         ${g.op.length ? `<button class="btn sm p" data-iball="${esc(g.k)}">✓ סמן הכל כטופל (${g.op.length})</button>` : ""}</div>
       ${c ? `<div class="ibpay"><span class="mute">חוב <b>${esc(c.total)}</b></span>${pi.net > 0 ? `<span class="chip ok">💰 שולם ${ils(pi.net)}${paidC(c) ? " · אומת" : ""}</span>` : `<span class="chip warn">⚠️ אין תשלום רשום</span>`}${top.kind === "paid" && pi.net <= 0 ? `<span class="mute">— הלקוח טוען ששילם אבל אין רישום. לבקש אסמכתא לפני סגירה.</span>` : ""}${top.kind === "paid" && pi.net > 0 ? `<span class="mute">— הטענה "כבר שילמתי" מגובה ברישום תשלום.</span>` : ""}</div>` : ""}
       ${stopBox(c)}${csBox(c)}
@@ -2001,8 +2008,8 @@ function inbox(){
             <div class="ib-txt">${esc(r.snippet || "(אין טקסט, אולי רק תמונה או קובץ מצורף)")}</div></div>`)(it.r)).join("");
       })()}
     </div>`; };
-  $("#vInbox").innerHTML = `<div class="card ibtop">
-      <div class="ibt"><h2>📥 תשובות מלקוחות</h2>
+  IH.innerHTML = `<div class="card ibtop">
+      <div class="ibt"><h2>📥 תשובות מלקוחות · ${CHL}</h2>
         <div class="ibst"><span><b>${n.open}</b> מחכים לתשובה</span>${n.returned ? `<span><b>${n.returned}</b> 🔁 חזרו אחרי תשובה</span>` : ""}${n.paid ? `<span><b>${n.paid}</b> 💰 שילמו</span>` : ""}<span><b>${n.answered}</b> נענו</span><span><b>${REPLIES.filter(r => new Date(r.at).toDateString() === today).length}</b> הודעות היום</span><span><b>${n.nomatch}</b> לא שויכו</span></div></div>
       <div class="ibf"><div class="fsw">${[["open", "⏳ מחכים (לא ענינו)", n.open], ...(n.returned ? [["returned", "🔁 חזרו אחרי תשובה", n.returned]] : []), ...(n.paid ? [["paid", "💰 שילמו", n.paid]] : []), ["answered", "✉️ נענו", n.answered], ["handled", "✓ טופלו ידנית", n.handled], ["all", "הכל", n.all], ["nomatch", "לא שויכו", n.nomatch]].map(([v, t, x]) => `<button class="${IF === v ? "on" : ""} ${v === "returned" ? "fret" : ""} ${v === "paid" ? "fpaid" : ""}" data-if="${v}">${t} (${x})</button>`).join("")}</div>
         <input id="ibq" type="search" placeholder="🔎 חיפוש: שם, טלפון, מייל, הזמנה או טקסט" value="${esc(IQ)}">
@@ -2014,7 +2021,7 @@ function inbox(){
       <div class="ibl">${list.map(row).join("") || `<div class="card empty"><div class="big">📭</div>${q || IK ? "אין תוצאות לחיפוש הזה." : IF === "open" ? "אין תשובות שמחכות לטיפול." : IF === "returned" ? "אף אחד לא חזר אחרי שענינו לו." : IF === "paid" ? "אין לקוחות ששילמו וממתינים כאן." : "אין תשובות."}</div>`}</div>
       <div class="ibp">${detail(G)}</div>
     </div>`;
-  const V = $("#vInbox");
+  const V = IH;
   V.querySelectorAll("[data-if]").forEach(b => b.onclick = () => { IF = b.dataset.if; IK = ""; try { localStorage.setItem("inboxF", IF); } catch (e) {} inbox(); });
   V.querySelectorAll("[data-ik]").forEach(b => b.onclick = () => { IK = b.dataset.ik; inbox(); });
   V.querySelectorAll("[data-is]").forEach(b => b.onclick = () => { IS = b.dataset.is; inbox(); });
@@ -2022,7 +2029,7 @@ function inbox(){
   const qi = $("#ibq"); qi.oninput = () => { IQ = qi.value; const at = qi.selectionStart; inbox(); const n2 = $("#ibq"); n2.focus(); n2.setSelectionRange(at, at); };
   V.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast("הועתק"); });
   V.querySelectorAll("[data-img]").forEach(b => b.onclick = () => copyImg(b.dataset.img));
-  V.querySelectorAll("[data-ibo]").forEach(b => b.onclick = () => openEmail(b.dataset.ibo, "email"));
+  V.querySelectorAll("[data-ibo]").forEach(b => b.onclick = () => openEmail(b.dataset.ibo, WA ? "wa" : "email"));
   V.querySelectorAll("[data-rk]").forEach(s => s.onchange = async () => {
     const { error } = await SB.rpc("cms_reply_set", { p_id: Number(s.dataset.rk), p_kind: s.value, p_handled: null });
     if (error) return toast("לא נשמר: " + error.message);
@@ -2053,7 +2060,7 @@ async function replySendDo(id){
   const now = new Date().toISOString();
   if (r) { r.replied_at = now; r.replied_by = ($("#who")?.textContent || ""); r.handled_at = r.handled_at || now; r.handled_by = r.handled_by || r.replied_by;
     if (r.phone) REPLIES.forEach(x => { if (x.phone === r.phone && !x.handled_at) { x.handled_at = now; x.handled_by = r.replied_by; } }); }   // one reply clears the whole customer
-  toast("✉️ התשובה נשלחה ללקוח, באותה שיחה"); inboxCount(); inbox();
+  toast(r && RCH(r) === "wa" ? "💬 התשובה נשלחה ללקוח בוואטסאפ" : "✉️ התשובה נשלחה ללקוח, באותה שיחה"); inboxCount(); inbox();
 }
 // same send, from the 📧 מייל drawer: pick ANY ready reply and send it in-thread to the customer's latest incoming email.
 // The server builds Yair's locked text for the chosen kind (cms-reply-send with {reply_id, kind}); browser never sends words.
@@ -2494,8 +2501,9 @@ const LOGOPEN = {};                                               // which sent 
 function tracking(){
   const isE = VIEW === "track";
   // the sent lists sit at the bottom, under Round 2, as thin bars closed by default (owner, 06.12.2026)
-  if (!$("#vTrack #trk1") || !!$("#vTrack #trk2") !== isE) $("#vTrack").innerHTML = `<div id="trk1"></div>${isE ? `<div id="trk2" class="r2sec"></div>` : ""}<div class="tlogs"><div id="trkLog1"></div>${isE ? `<div id="trkLog2"></div>` : ""}</div>`;
+  if (!$("#vTrack #trk1") || !!$("#vTrack #trk2") !== isE || !!$("#vTrack #trkInb") !== (VIEW !== "sms")) $("#vTrack").innerHTML = `<div id="trk1"></div>${isE ? `<div id="trk2" class="r2sec"></div>` : ""}${VIEW !== "sms" ? `<div id="trkInb" class="inbsec"></div>` : ""}<div class="tlogs"><div id="trkLog1"></div>${isE ? `<div id="trkLog2"></div>` : ""}</div>`;
   trackSec(false); if (isE) trackSec(true);
+  if (VIEW !== "sms") inbox();                                     // 📥 replies of this channel, under the boards (owner, 06.12.2026)
 }
 function trackSec(R2V){
   const CHN = VIEW === "sms" ? "sms" : VIEW === "wab" ? "wa" : "email", isE = CHN === "email", isW = CHN === "wa", OTH = isE ? "ה-SMS" : "המייל";

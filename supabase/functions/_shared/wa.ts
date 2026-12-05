@@ -52,6 +52,24 @@ export async function sendWa(phone972: string, stage: number, w: { template: str
   return String(id);
 }
 
+// A free reply inside the 24-hour window Meta opens when the customer writes (no template needed).
+// Used only by cms-reply-send for Yair's locked ready replies. Optional image first (Meta fetches the public URL).
+export async function sendWaReply(phone972: string, text: string, image?: string): Promise<string> {
+  const post = async (msg: Record<string, unknown>) => {
+    const r = await fetch(`${GRAPH}/${env("WA_PHONE_ID")}/messages`, {
+      method: "POST", headers: { Authorization: `Bearer ${env("WA_TOKEN")}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", to: String(phone972).replace(/\D/g, ""), ...msg }),
+    });
+    // deno-lint-ignore no-explicit-any
+    const j: any = await r.json().catch(() => ({}));
+    const id = j?.messages?.[0]?.id;
+    if (!r.ok || !id) { const e = j?.error || {}; throw new Error("וואטסאפ: " + waError(e.code, e.error_user_msg || e.message || String(r.status))); }
+    return String(id);
+  };
+  if (image) await post({ type: "image", image: { link: image } });
+  return post({ type: "text", text: { body: text, preview_url: true } });
+}
+
 // for the connections check: is the token valid, and what is the number's quality / limit? Sends nothing.
 export async function waCheck(): Promise<{ ok: boolean; detail: string; quality?: string }> {
   if (!waReady()) return { ok: false, detail: "לא מחובר (חסרים WA_TOKEN / WA_PHONE_ID)" };
