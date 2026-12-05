@@ -41,8 +41,9 @@ export const isTestRecipient = (to: string) => testMode && TEST_TO.includes(Stri
 // MAIN SWITCH (table cms_switches, changed from the dashboard): which channels are turned OFF right now
 export async function switchesOff(sb: SupabaseClient) {
   const { data } = await sb.from("cms_switches").select("channel,is_on");
-  const off = { email: false, sms: false };
-  for (const r of data || []) if (r.is_on === false) off[r.channel as "email" | "sms"] = true;
+  // email_r2 (Round 2) is OFF unless its row says on; email / sms are on unless their row says off
+  const off: Record<string, boolean> = { email: false, sms: false, email_r2: true };
+  for (const r of data || []) off[r.channel] = r.is_on === false;
   return off;
 }
 
@@ -59,7 +60,8 @@ export async function agent(sb: SupabaseClient, req: Request): Promise<string | 
 type Case = Record<string, any>;
 function merge(c: Case, e?: Case | null): Case {
   return Object.assign(c, { email_status: e?.email_status || "חדש", email_touched_at: e?.email_touched_at || null, email_last_at: e?.email_last_at || null,
-    sms_status: e?.sms_status || null, sms_touched_at: e?.sms_touched_at || null, sms_last_at: e?.sms_last_at || null });   // null sms_status: send.js smsStatus()
+    sms_status: e?.sms_status || null, sms_touched_at: e?.sms_touched_at || null, sms_last_at: e?.sms_last_at || null,
+    r2_status: e?.r2_status || null, r2_touched_at: e?.r2_touched_at || null, r2_last_at: e?.r2_last_at || null });   // null sms_status: send.js smsStatus()
 }
 export async function loadCase(sb: SupabaseClient, phone: string): Promise<Case | null> {
   const [{ data: c }, { data: e }] = await Promise.all([
@@ -76,7 +78,7 @@ export async function loadOpenCases(sb: SupabaseClient): Promise<Case[]> {
   return (cs || []).map((c: Case) => merge(c, E.get(c.phone)));
 }
 export async function loadLog(sb: SupabaseClient, phone?: string): Promise<Case[]> {
-  let q = sb.from("cms_messages").select("id,phone,stage,channel,status,due,at,to");
+  let q = sb.from("cms_messages").select("id,phone,stage,channel,status,due,at,to,round");
   if (phone) q = q.eq("phone", phone);
   const { data, error } = await q;
   if (error) throw error;
@@ -99,11 +101,13 @@ export async function markClicker(sb: SupabaseClient, phone: string, by: string 
 }
 
 export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
-  o: { log: Case[]; now: Date; auto: boolean; by: string | null; ignoreQuiet?: boolean; only?: "email" | "sms"; alone?: "email" | "sms"; flow?: "email" | "sms" }) {
+  o: { log: Case[]; now: Date; auto: boolean; by: string | null; ignoreQuiet?: boolean; only?: "email" | "sms"; alone?: "email" | "sms"; flow?: "email" | "sms" | "r2" }) {
   if (!sendingOn) return { ok: false, errors: ["השליחה כבויה בשרת (CMS_SENDING לא מופעל). שום הודעה לא יוצאת."], warnings: [], stage, sent: [], failed: [] };
   const plan = R.plan(c, stage, { log: o.log, now: o.now, ignoreQuiet: !!o.ignoreQuiet && testMode, only: o.only, alone: o.alone, flow: o.flow, off: await switchesOff(sb) });
   // which status columns this send moves: the SMS flow has its own (sms_*), everything else is the email flow (email_*)
-  const P = o.flow === "sms" ? "sms" : "email", FLOW = o.flow || null;
+  // Round 2 (flow "r2") is email only, with its own status columns (r2_*) and round = 2 on every row it writes
+  const R2 = o.flow === "r2", P = o.flow === "sms" ? "sms" : R2 ? "r2" : "email", FLOW = R2 ? "email" : o.flow || null, ROUND = R2 ? 2 : null;
+  const RN = R2 ? "סבב 2 · " : "";
   const useSms = plan.channels.sms && smsReady();
   if (plan.channels.email && !emailReady()) plan.errors.push("המייל עוד לא מחובר (חסרים GMAIL_USER / GMAIL_APP_PASSWORD)");
   if (plan.channels.sms && !smsReady()) plan.warnings.push("ה-SMS עוד לא מחובר: יישלח מייל בלבד");
@@ -112,14 +116,14 @@ export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
   if (!plan.channels.email && !useSms) plan.errors.push("אין ערוץ שליחה זמין");
   if (plan.errors.length) return { ok: false, errors: plan.errors, warnings: plan.warnings, stage, sent: [], failed: [] };
 
-  const m = plan.msg, base = { phone: c.phone, stage, due: plan.due, auto: o.auto, by_email: o.by };
+  const m = plan.msg, base = { phone: c.phone, stage, due: plan.due, auto: o.auto, by_email: o.by, ...(R2 ? { round: 2 } : {}) };
   const rows: Case[] = [];
   if (plan.channels.email) rows.push({ ...base, channel: "email", to: c.email, subject: m.subject, body: m.text, attach: m.attach });
   if (useSms) rows.push({ ...base, channel: "sms", to: c.phone, subject: "", body: m.sms, parts: m.smsInfo.parts });
 
   // 1. claim: the unique index refuses a second copy of this stage (agent click + scheduler at the same moment)
   const { data: ins, error } = await sb.from("cms_messages").insert(rows).select("id,channel");
-  if (error) return { ok: false, errors: [error.code === "23505" ? `שלב ${stage} כבר נשלח (או נשלח ממש עכשיו)` : "שגיאת שרת: " + error.message], warnings: [], stage, sent: [], failed: [] };
+  if (error) return { ok: false, errors: [error.code === "23505" ? `${RN}שלב ${stage} כבר נשלח (או נשלח ממש עכשיו)` : "שגיאת שרת: " + error.message], warnings: [], stage, sent: [], failed: [] };
 
   // 2. send each channel, then write what happened
   const sent: string[] = [], failed: string[] = [];
@@ -127,7 +131,7 @@ export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
     try {
       if (r.channel === "email") {
         const attachments = [];
-        if (stage === 3 && c.letter_path) {                    // the warning letter PDF, from the private engine's storage
+        if ((plan.tpl || stage) === 3 && c.letter_path) {      // Round 2 uses the letter template on its stages 1 and 3                    // the warning letter PDF, from the private engine's storage
           const { data: pdf, error: e } = await sb.storage.from("coll-letters").download(c.letter_path);
           if (e || !pdf) throw new Error("לא הצלחתי לצרף את מכתב ההתראה");
           attachments.push({ filename: m.attach || "מכתב התראה.pdf", content: new Uint8Array(await pdf.arrayBuffer()), contentType: "application/pdf" });
@@ -151,23 +155,23 @@ export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
   if (o.only) {
     // backup send of one channel: the stage already moved the status, so only the history and "last touched" change
     const now = new Date().toISOString();
-    const { data: cur } = await sb.from("cms_cases").select("email_status,sms_status").eq("phone", c.phone).maybeSingle();
-    const curSt = (P === "sms" ? cur?.sms_status || plan.flowStatus : cur?.email_status) || c.email_status;
+    const { data: cur } = await sb.from("cms_cases").select("email_status,sms_status,r2_status").eq("phone", c.phone).maybeSingle();
+    const curSt = (P === "sms" ? cur?.sms_status || plan.flowStatus : P === "r2" ? cur?.r2_status || plan.flowStatus : cur?.email_status) || c.email_status;
     if (sent.length) { await sb.from("cms_cases").update({ [P + "_last_at"]: now, updated_at: now }).eq("phone", c.phone); await markClicker(sb, c.phone, o.by); }
-    await sb.from("cms_events").insert({ phone: c.phone, status: curSt, by_email: o.by, flow: FLOW,
-      note: sent.length ? `🔁 שלב ${stage}: נשלח שוב (${how} בלבד) · מועד אחרון ${plan.due}` : `⚠ שלב ${stage}: השליחה החוזרת נכשלה (${failed.join(", ")})` });
+    await sb.from("cms_events").insert({ phone: c.phone, status: curSt, by_email: o.by, flow: FLOW, round: ROUND,
+      note: sent.length ? `🔁 ${RN}שלב ${stage}: נשלח שוב (${how} בלבד) · מועד אחרון ${plan.due}` : `⚠ שלב ${stage}: השליחה החוזרת נכשלה (${failed.join(", ")})` });
     return { ok: sent.length > 0, errors: sent.length ? [] : ["השליחה החוזרת נכשלה, ראו ביומן ההודעות"], warnings: plan.warnings,
              stage, sent, failed, statusAfter: curSt, due: plan.due, only: o.only, flow: FLOW };
   }
   if (sent.length) {
     const now = new Date().toISOString();
-    const { data: cur } = await sb.from("cms_cases").select("email_touched_at,sms_touched_at").eq("phone", c.phone).maybeSingle();
-    await sb.from("cms_cases").upsert({ phone: c.phone, [P + "_status"]: plan.statusAfter, [P + "_touched_at"]: cur?.[P + "_touched_at"] || now, [P + "_last_at"]: now, updated_at: now });
+    const { data: cur } = await sb.from("cms_cases").select("email_touched_at,sms_touched_at,r2_touched_at").eq("phone", c.phone).maybeSingle();
+    await sb.from("cms_cases").upsert({ phone: c.phone, [P + "_status"]: plan.statusAfter, [P + "_touched_at"]: (cur as Case | null)?.[P + "_touched_at"] || now, [P + "_last_at"]: now, updated_at: now });
     await markClicker(sb, c.phone, o.by);
-    await sb.from("cms_events").insert({ phone: c.phone, status: plan.statusAfter, by_email: o.by, flow: FLOW,
-      note: `${o.auto ? "⏱ נשלח אוטומטית · " : ""}${sent.length === 1 ? (sent[0] === "email" ? "📧" : "💬") : "📧💬"} שלב ${stage} נשלח (${how}${plan.alone ? ` · ${plan.alone === "email" ? "מייל" : "SMS"} בלבד לפי בחירה` : ""}${plan.warnings.some((w: string) => w.includes("מתג הראשי")) ? " · ערוץ כבוי במתג הראשי" : ""}) · מועד אחרון ${plan.due}${failed.length ? " · ⚠ נכשל: " + failed.join(", ") : ""}` });
+    await sb.from("cms_events").insert({ phone: c.phone, status: plan.statusAfter, by_email: o.by, flow: FLOW, round: ROUND,
+      note: `${o.auto ? "⏱ נשלח אוטומטית · " : ""}${sent.length === 1 ? (sent[0] === "email" ? "📧" : "💬") : "📧💬"} ${RN}שלב ${stage} נשלח (${how}${plan.alone ? ` · ${plan.alone === "email" ? "מייל" : "SMS"} בלבד לפי בחירה` : ""}${plan.warnings.some((w: string) => w.includes("מתג הראשי")) ? " · ערוץ כבוי במתג הראשי" : ""}) · מועד אחרון ${plan.due}${failed.length ? " · ⚠ נכשל: " + failed.join(", ") : ""}` });
   } else {
-    await sb.from("cms_events").insert({ phone: c.phone, status: plan.flowStatus || c.email_status, by_email: o.by, flow: FLOW, note: `⚠ שלב ${stage}: השליחה נכשלה (${failed.join(", ")})` });
+    await sb.from("cms_events").insert({ phone: c.phone, status: plan.flowStatus || c.email_status, by_email: o.by, flow: FLOW, round: ROUND, note: `⚠ ${RN}שלב ${stage}: השליחה נכשלה (${failed.join(", ")})` });
   }
   return { ok: sent.length > 0, errors: sent.length ? [] : ["השליחה נכשלה, ראו ביומן ההודעות"], warnings: plan.warnings,
            stage, sent, failed, statusAfter: plan.statusAfter, due: plan.due, flow: FLOW };

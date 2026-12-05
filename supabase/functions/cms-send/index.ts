@@ -2,6 +2,7 @@
 // 1. Agent clicks "שלח" in the dashboard:  SB.functions.invoke("cms-send", { body: { phone, stage } })  (logged-in agent)
 //    Backup send of one failed channel:     { phone, stage, only: "email" | "sms" }
 //    One channel only (agent's choice):     { phone, stage, alone: "email" | "sms" }   (old: email_only: true)
+//    EMAIL ROUND 2 (05.12.2026):           { phone, stage, flow: "r2" }  -> Round 2 stage (email only, Yair's templates)
 //    SEPARATE FLOWS (16.11.2026):            { phone, stage, flow: "email" | "sms" }  -> that flow's stage, status and channel only
 //    (no flow = the old shared behaviour, so a dashboard page still open from before keeps working)
 // 2. The scheduler (pg_cron, every 15 min):  POST {"auto": true} with header x-cms-cron = CRON_SECRET
@@ -29,7 +30,7 @@ Deno.serve(async (req) => {
     if (!isTestRecipient(c.email) || !isTestRecipient(c.phone)) return json(req, { ok: false, error: "not a test customer" }, 403);
     const log = await loadLog(sb, c.phone);
     // deno-lint-ignore no-explicit-any
-    const tflow = body.flow === "email" || body.flow === "sms" ? body.flow : undefined;
+    const tflow = body.flow === "email" || body.flow === "sms" || body.flow === "r2" ? body.flow : undefined;
     const pick = body.stage ? { stage: Number(body.stage), auto: false } : (R.autoPick([c], log, now, { ignoreQuiet: true, flow: tflow })[0] as any);
     if (!pick) return json(req, { ok: true, note: "timer: nothing due for this customer", track: R.track(c, log, now, tflow) });
     const r = await sendStage(sb, c, pick.stage, { log, now, auto: !body.stage, by: "test", ignoreQuiet: true, flow: tflow });
@@ -58,7 +59,9 @@ Deno.serve(async (req) => {
       // deno-lint-ignore no-explicit-any
       // separate flows: the email timer and the SMS timer each pick their own due stages (a flow whose switch is off is skipped)
       // deno-lint-ignore no-explicit-any
-      const picks = ([] as any[]).concat(...(["email", "sms"] as const).filter(f => !off[f]).map(f => R.autoPick(cases, log, now, { flow: f, off })))
+      // Round 2 (r2, email only) runs only while BOTH the email switch and its own switch (email_r2) are on
+      const flows = (["email", "sms", "r2"] as const).filter(f => f === "r2" ? !off.email && !off.email_r2 : !off[f]);
+      const picks = ([] as any[]).concat(...flows.map(f => R.autoPick(cases, log, now, { flow: f, off })))
         .slice(0, MAX_PER_RUN);
       const done = [];
       for (const p of picks) {
@@ -85,7 +88,7 @@ Deno.serve(async (req) => {
   if (body.only !== undefined && !only) return json(req, { ok: false, error: "ערוץ לא תקין" }, 400);
   // "send only email / only SMS" in the send window: this stage goes out on that one channel
   const alone = only ? undefined : body.alone === "email" || body.alone === "sms" ? body.alone : body.email_only === true ? "email" : undefined;
-  const flow = body.flow === "email" || body.flow === "sms" ? body.flow : undefined;
+  const flow = body.flow === "email" || body.flow === "sms" || body.flow === "r2" ? body.flow : undefined;
   if (body.flow !== undefined && !flow) return json(req, { ok: false, error: "זרימה לא תקינה" }, 400);
   const c = await loadCase(sb, phone);
   if (!c) return json(req, { ok: false, error: "התיק לא נמצא" }, 404);
