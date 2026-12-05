@@ -233,18 +233,17 @@
 
 
   // ---------- EMAIL ROUND 2 (05.12.2026, owner's decision) ----------
-  // A second round of 4 emails, EMAIL ONLY, made ONLY of Yair's Round 1 templates (no new wording).
-  // Round 1 numbers (sends -> paid within 3 days): stage 3 letter 9.1%, stage 1 5.3%, stage 2 4.0%, stage 4 3.8%.
-  // So Round 2 leads with the letter, then the full details, the letter again, and the final countdown:
-  //   R2-1 = Round 1 stage 4 + 7 days -> template 3 (warning letter + PDF, NEW deadline, 14 days)
-  //   R2-2 = R2-1 + 4 days            -> template 1 (first message: full debt + order details)
-  //   R2-3 = R2-1 + 9 days            -> template 3 (warning letter again)
-  //   R2-4 = R2-1 + 13 days           -> template 4 (final reminder, counts down to the same deadline)
-  // All 4 go out by themselves (timer) inside the same window. Its own status (r2_status) and switch (email_r2, starts OFF).
+  // Round 2 = THE SAME 4 EMAILS AS ROUND 1, sent again (owner: "same emails, just going through the batching again").
+  // EMAIL ONLY. Every customer who still hasn't paid enters it automatically 7 days after Round 1 stage 4.
+  //   R2-1 = Round 1 stage 4 + 7 days -> template 1 (first message, new 7-day deadline)
+  //   R2-2 = R2-1 + 3 days            -> template 2 (reminder, same deadline as R2-1)
+  //   R2-3 = R2-1 + 8 days            -> template 3 (warning letter + PDF, new 14-day deadline)
+  //   R2-4 = R2-1 + 11 days           -> template 4 (final reminder, same deadline as R2-3)
+  // Same days, texts and deadlines as Round 1; all 4 go out by themselves (timer) inside the same window.
+  // Its own status (r2_status) and switch (email_r2, starts OFF).
   // A customer who paid, is closed / waiting / on hold / talking in Round 1, or bounced, never enters Round 2.
-  const R2 = { after: 7, at: { 2: 4, 3: 9, 4: 13 }, tpl: { 1: 3, 2: 1, 3: 3, 4: 4 }, dueDays: 14,
-    status: { 1: "נשלח מכתב התראה", 2: "נשלחה הודעה", 3: "נשלח מכתב התראה", 4: "תזכורת אחרונה נשלחה" },
-    names: { 1: "מכתב התראה", 2: "פירוט החוב", 3: "מכתב התראה (שוב)", 4: "תזכורת אחרונה" } };
+  const R2 = { after: 7, at: { 2: 3, 3: 8, 4: 11 }, tpl: { 1: 1, 2: 2, 3: 3, 4: 4 },
+    status: T.STATUS_AFTER, names: T.NAMES };
   const okSent = m => m.status !== "failed" && m.status !== "bounced";
   function r2Parts(c, allLog) {
     const mine = allLog.filter(m => m.phone === c.phone);
@@ -286,8 +285,9 @@
     if (bounced && !only) { email = false; errors.push("המייל של הלקוח חזר (bounce) מהכתובת הזו: לא שולחים עד שהכתובת תתוקן"); }
     const off = ctx.off || {};
     if ((off.email || off.email_r2) && email) { email = false; errors.push("📧 סבב 2 כבוי במתג הראשי"); }
-    const first = log.find(m => m.stage === 1 && m.due), prev = log.find(m => m.stage === stage && m.due);
-    const due = prev ? prev.due : stage === 1 || !first ? fmt(new Date(+now + R2.dueDays * DAY)) : first.due;
+    // deadlines exactly like Round 1: R2-2 repeats R2-1's date, R2-4 repeats R2-3's; R2-1 / R2-3 set a new one (7 / 14 days)
+    const prev = log.find(m => m.stage === stage && m.due), base = stage === 2 || stage === 4 ? log.find(m => m.stage === stage - 1 && m.due) : null;
+    const due = prev ? prev.due : base ? base.due : fmt(new Date(+now + (stage <= 2 ? 7 : 14) * DAY));
     const msg = T.render(c, tpl, { due, hasEmail: true, now });
     return { ok: errors.length === 0, errors, warnings, stage, round: 2, tpl, due, channels: { email, sms: false },
              to: { email: email ? c.email : null, sms: null }, msg, statusAfter: R2.status[stage], only, alone: "email", emailOnly: true, flow: "r2", flowStatus: st };

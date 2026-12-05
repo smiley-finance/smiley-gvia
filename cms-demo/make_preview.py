@@ -15,7 +15,7 @@ shim = r"""<script src="mock-data.js"></script>
     Object.assign(c,{ paid_amount:0, status:"נשלחה הודעה", email:c.email||"r2demo"+n+"@example.com", letter_path:c.letter_path||"mock/"+c.phone+".pdf", email_status:"תזכורת אחרונה נשלחה" });
     M.messages=M.messages.filter(m=>m.phone!==c.phone);
     [1,2,3,4].forEach(st=>M.messages.push({id:++id,phone:c.phone,stage:st,channel:"email",to:c.email,subject:"",body:"",due:D(-s4),status:"delivered",error:null,at:ago(s4+[11,8,3,0][st-1],-1)}));
-    if(s4>=20){ const r1=s4-7; [1,2,3,4].filter(st=>r1>=[0,4,9,13][st-1]).forEach(st=>M.messages.push({id:++id,phone:c.phone,stage:st,round:2,channel:"email",to:c.email,subject:"",body:"",due:D(14-r1),status:"delivered",error:null,at:ago(r1-[0,4,9,13][st-1],-1)})); }
+    if(s4>=20){ const r1=s4-7; [1,2,3,4].filter(st=>r1>=[0,3,8,11][st-1]).forEach(st=>M.messages.push({id:++id,phone:c.phone,stage:st,round:2,channel:"email",to:c.email,subject:"",body:"",due:D(14-r1),status:"delivered",error:null,at:ago(r1-[0,3,8,11][st-1],-1)})); }
   }); })();</script>
 <script src="fake-sb.js"></script>
 <script>/* preview: main switches live in memory; everything else answered by fake-sb.js */

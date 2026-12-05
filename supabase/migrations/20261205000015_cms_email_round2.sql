@@ -1,6 +1,5 @@
--- EMAIL ROUND 2 (05.12.2026, owner's decision). A second round of 4 emails, email only, built ONLY from Yair's
--- existing templates (no new wording). Starts automatically 7 days after Round 1 stage 4, for customers who still
--- haven't paid. Its own status, history and main switch, shown separately on the 📧 page.
+-- EMAIL ROUND 2 (05.12.2026, owner's decision). The same 4 Round 1 emails sent again (same texts, same days),
+-- email only. Starts automatically 7 days after Round 1 stage 4, for customers who still haven't paid. Its own status, history and main switch, shown separately on the 📧 page.
 -- SCHEMA ONLY: new columns are nullable with no default, so no existing row is rewritten (null round = Round 1).
 -- The one row added is the Round 2 main switch, OFF.
 
