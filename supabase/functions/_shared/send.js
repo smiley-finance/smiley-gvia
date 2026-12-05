@@ -108,9 +108,13 @@
   const rnd = m => m.round || 1;                                 // null round = Round 1 (every message from before 05.12.2026)
   function view(c, allLog, flow) {
     const mine = allLog.filter(m => m.phone === c.phone && rnd(m) === 1);
-    if (flow !== "email" && flow !== "sms") return { c, log: mine };
+    if (flow !== "email" && flow !== "sms" && flow !== "wa") return { c, log: mine };
     const log = mine.filter(m => m.channel === flow);
     if (flow === "email") return { c, log };
+    if (flow === "wa") {                                          // 🟢 WhatsApp: its own status (wa_status), "חדש" until it moves
+      const first = log.slice().sort((a, b) => a.at.localeCompare(b.at))[0];
+      return { log, c: Object.assign({}, c, { email_status: c.wa_status || "חדש", email_touched_at: c.wa_touched_at || (first && first.at) || null, email_last_at: c.wa_last_at || null }) };
+    }
     const first = log.slice().sort((a, b) => a.at.localeCompare(b.at))[0];
     return { log, c: Object.assign({}, c, { email_status: smsStatus(c, allLog),
       email_touched_at: c.sms_touched_at || (first && first.at) || (c.sms_status ? null : c.email_touched_at) || null,
@@ -120,6 +124,7 @@
   function plan(c, stage, ctx) {
     ctx = ctx || {};
     if (ctx.flow === "r2") return planR2(c, stage, ctx);
+    if (ctx.flow === "wa") return planWa(c, stage, ctx);
     const flow = ctx.flow === "email" || ctx.flow === "sms" ? ctx.flow : null;
     const all = (ctx.log || []).filter(m => m.phone === c.phone && rnd(m) === 1);
     const V = view(c, all, flow);
@@ -310,6 +315,44 @@
       blocked: next && R2.tpl[next] === 3 && !c.letter_path ? "מכתב בהכנה" : null, lastAt: last ? new Date(last.at) : null,
       email: last ? last.status : null, sms: null, failed: log.some(m => m.status === "failed" || m.status === "bounced"),
       closed, waiting, talking, status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
+  }
+
+  // ---------- 🟢 WHATSAPP (Cloud API, 06.12.2026, owner's decision): run like the email flow ----------
+  // Stage 1 = the clicker's click in the dashboard; stages 2-4 automatic on the same days (3 / 8 / 11) and window.
+  // Texts = Yair's SMS texts as Meta-approved templates (templates.js wa()). Own status wa_status, switch 'wa' (starts OFF).
+  // Pacing (cms-send): a few WhatsApp messages per 15-minute run with random gaps and a daily cap, so the number's
+  // quality rating is protected. This is volume control on Meta's official API, not hiding anything.
+  function planWa(c, stage, ctx) {
+    const now = ctx.now || new Date(), errors = [], warnings = [];
+    const all = (ctx.log || []).filter(m => m.phone === c.phone && rnd(m) === 1);
+    const V = view(c, all, "wa"), log = V.log, st = V.c.email_status || "חדש";
+    const sent = s => log.some(m => m.stage === s && m.status !== "failed");
+    const only = ctx.only === "wa" ? "wa" : null;
+    if (![1, 2, 3, 4].includes(stage)) errors.push("שלב לא תקין");
+    if (st === "סגור") errors.push("התיק סגור בזרימת הוואטסאפ");
+    if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
+    if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
+    if (st === HOLD) errors.push("התיק בבדיקה/המתנה");
+    if (only) {
+      if (!log.some(m => m.stage === stage)) errors.push(`שלב ${stage} עוד לא נשלח בוואטסאפ`);
+      else if (log.some(m => m.stage === stage && m.status !== "failed")) errors.push(`הוואטסאפ של שלב ${stage} נשלח: אין מה לשלוח שוב`);
+    } else {
+      if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח בוואטסאפ ללקוח הזה`);
+      if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעת וואטסאפ היום. שלב אחד ביום לכל היותר");
+      if (stage > 1 && !sent(stage - 1) && !(stage === 4 && st === "נשלח מכתב התראה")) errors.push(`קודם לשלוח את שלב ${stage - 1} בוואטסאפ`);
+    }
+    if (stage === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
+    const q = quiet(now);
+    if (q) (ctx.ignoreQuiet ? warnings : errors).push(q + (ctx.ignoreQuiet ? " (מצב בדיקה: מתעלמים)" : ""));
+    let wa = validPhone(c.phone);
+    if (!wa) errors.push("אין מספר נייד ישראלי תקין");
+    if ((ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
+    // the same deadline the customer already got for this stage in another flow (email / SMS), else a new one like Round 1
+    const prev = log.find(m => m.stage === stage && m.due) || all.find(m => m.stage === stage && m.due);
+    const due = prev ? prev.due : dueFor(c, stage, all, now);
+    const msg = T.render(c, stage, { due, hasEmail: false, now });
+    return { ok: errors.length === 0, errors, warnings, stage, due, channels: { email: false, sms: false, wa }, to: { wa: wa ? c.phone : null },
+             msg, statusAfter: T.STATUS_AFTER[stage], only, alone: "wa", flow: "wa", flowStatus: st };
   }
 
   // the scheduler: which automatic stages (2-4) go out right now. Same rules as a manual send (plan), plus the window.

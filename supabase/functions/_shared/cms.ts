@@ -6,6 +6,7 @@ import "./replies.js";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import { emailReady, sendEmail } from "./email.ts";
 import { smsReady, sendSms } from "./sms.ts";
+import { waReady, sendWa } from "./wa.ts";
 
 // deno-lint-ignore no-explicit-any
 const G = globalThis as any;
@@ -42,7 +43,7 @@ export const isTestRecipient = (to: string) => testMode && TEST_TO.includes(Stri
 export async function switchesOff(sb: SupabaseClient) {
   const { data } = await sb.from("cms_switches").select("channel,is_on");
   // email_r2 (Round 2) is OFF unless its row says on; email / sms are on unless their row says off
-  const off: Record<string, boolean> = { email: false, sms: false, email_r2: true };
+  const off: Record<string, boolean> = { email: false, sms: false, email_r2: true, wa: true };   // wa: OFF unless its row says on
   for (const r of data || []) off[r.channel] = r.is_on === false;
   return off;
 }
@@ -61,6 +62,7 @@ type Case = Record<string, any>;
 function merge(c: Case, e?: Case | null): Case {
   return Object.assign(c, { email_status: e?.email_status || "חדש", email_touched_at: e?.email_touched_at || null, email_last_at: e?.email_last_at || null,
     sms_status: e?.sms_status || null, sms_touched_at: e?.sms_touched_at || null, sms_last_at: e?.sms_last_at || null,
+    wa_status: e?.wa_status || null, wa_touched_at: e?.wa_touched_at || null, wa_last_at: e?.wa_last_at || null,
     r2_status: e?.r2_status || null, r2_touched_at: e?.r2_touched_at || null, r2_last_at: e?.r2_last_at || null });   // null sms_status: send.js smsStatus()
 }
 export async function loadCase(sb: SupabaseClient, phone: string): Promise<Case | null> {
@@ -175,4 +177,40 @@ export async function sendStage(sb: SupabaseClient, c: Case, stage: number,
   }
   return { ok: sent.length > 0, errors: sent.length ? [] : ["השליחה נכשלה, ראו ביומן ההודעות"], warnings: plan.warnings,
            stage, sent, failed, statusAfter: plan.statusAfter, due: plan.due, flow: FLOW };
+}
+
+// ---------- 🟢 WhatsApp (Cloud API): send one stage to one customer, same steps as sendStage ----------
+export async function sendWaStage(sb: SupabaseClient, c: Case, stage: number,
+  o: { log: Case[]; now: Date; auto: boolean; by: string | null; ignoreQuiet?: boolean; only?: "wa" }) {
+  if (!sendingOn) return { ok: false, errors: ["השליחה כבויה בשרת (CMS_SENDING לא מופעל). שום הודעה לא יוצאת."], warnings: [], stage, sent: [], failed: [] };
+  const plan = R.plan(c, stage, { log: o.log, now: o.now, ignoreQuiet: !!o.ignoreQuiet && testMode, only: o.only, flow: "wa", off: await switchesOff(sb) });
+  if (plan.channels.wa && !waReady()) plan.errors.push("הוואטסאפ עוד לא מחובר (חסרים WA_TOKEN / WA_PHONE_ID)");
+  if (plan.channels.wa && !allowed(c.phone)) plan.errors.push("מצב בדיקה: הטלפון לא ברשימת הבדיקה (CMS_TEST_TO)");
+  if (plan.errors.length) return { ok: false, errors: plan.errors, warnings: plan.warnings, stage, sent: [], failed: [] };
+  const w = plan.msg.wa;
+  // 1. claim: the unique index refuses a second copy of this stage
+  const { data: ins, error } = await sb.from("cms_messages").insert({ phone: c.phone, stage, channel: "wa", to: c.phone, subject: w.template,
+    body: w.text, due: plan.due, auto: o.auto, by_email: o.by }).select("id").single();
+  if (error) return { ok: false, errors: [error.code === "23505" ? `שלב ${stage} כבר נשלח בוואטסאפ (או נשלח ממש עכשיו)` : "שגיאת שרת: " + error.message], warnings: [], stage, sent: [], failed: [] };
+  // 2. send
+  let ok = false, why = "";
+  try {
+    const id = await sendWa(c.phone, stage, w);                 // "sent" until Meta's delivery report (cms-wa-hook)
+    await sb.from("cms_messages").update({ status: "sent", provider_id: id, updated_at: new Date().toISOString() }).eq("id", ins.id);
+    ok = true;
+  } catch (e) {
+    why = String((e as Error).message || e).slice(0, 300);
+    await sb.from("cms_messages").update({ status: "failed", error: why, updated_at: new Date().toISOString() }).eq("id", ins.id);
+  }
+  // 3. status + history (WhatsApp flow only)
+  const now = new Date().toISOString();
+  if (ok && !o.only) {
+    const { data: cur } = await sb.from("cms_cases").select("wa_touched_at").eq("phone", c.phone).maybeSingle();
+    await sb.from("cms_cases").upsert({ phone: c.phone, wa_status: plan.statusAfter, wa_touched_at: (cur as Case | null)?.wa_touched_at || now, wa_last_at: now, updated_at: now });
+  } else if (ok) await sb.from("cms_cases").update({ wa_last_at: now, updated_at: now }).eq("phone", c.phone);
+  if (ok) await markClicker(sb, c.phone, o.by);
+  await sb.from("cms_events").insert({ phone: c.phone, status: ok && !o.only ? plan.statusAfter : plan.flowStatus, by_email: o.by, flow: "wa",
+    note: ok ? `${o.auto ? "⏱ נשלח אוטומטית · " : ""}🟢 ${o.only ? "🔁 " : ""}שלב ${stage} נשלח בוואטסאפ · מועד אחרון ${plan.due}` : `⚠ שלב ${stage}: הוואטסאפ נכשל (${why})` });
+  return { ok, errors: ok ? [] : [why], warnings: plan.warnings, stage, sent: ok ? ["wa"] : [], failed: ok ? [] : ["wa"],
+           statusAfter: ok ? plan.statusAfter : plan.flowStatus, due: plan.due, flow: "wa" };
 }

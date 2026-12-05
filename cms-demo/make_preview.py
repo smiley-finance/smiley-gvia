@@ -17,9 +17,13 @@ shim = r"""<script src="mock-data.js"></script>
     [1,2,3,4].forEach(st=>M.messages.push({id:++id,phone:c.phone,stage:st,channel:"email",to:c.email,subject:"",body:"",due:D(-s4),status:"delivered",error:null,at:ago(s4+[11,8,3,0][st-1],-1)}));
     if(s4>=20){ const r1=s4-7; [1,2,3,4].filter(st=>r1>=[0,3,8,11][st-1]).forEach(st=>M.messages.push({id:++id,phone:c.phone,stage:st,round:2,channel:"email",to:c.email,subject:"",body:"",due:D(14-r1),status:"delivered",error:null,at:ago(r1-[0,3,8,11][st-1],-1)})); }
   }); })();</script>
+<script>/* preview only: invented WhatsApp sends on 3 mock customers */
+(function(){ const M=MOCK, ago=d=>new Date(Date.now()-d*864e5).toISOString(); let id=95000;
+  M.cases.slice(0,3).forEach((c,i)=>{ c.wa_status=["נשלחה הודעה","נשלחה הודעה","נשלח מכתב התראה"][i];
+    [[1,[1,4,9][i]],[2,[0,1,6][i]],[3,[null,null,1][i]]].filter(([s,d])=>d!==null && (s<2||i>0) && (s<3||i>1)).forEach(([s,d])=>M.messages.push({id:++id,phone:c.phone,stage:s,channel:"wa",to:c.phone,subject:"smiley_stage_"+s,body:"",due:"",status:i===1&&s===2?"failed":"delivered",error:i===1&&s===2?"וואטסאפ: המספר לא בוואטסאפ / לא יכול לקבל הודעות":null,at:ago(d)})); }); })();</script>
 <script src="fake-sb.js"></script>
 <script>/* preview: main switches live in memory; everything else answered by fake-sb.js */
-(function(){ const SW=[{channel:"email",is_on:true},{channel:"sms",is_on:false},{channel:"email_r2",is_on:true}], f=FAKE_SB.from;
+(function(){ const SW=[{channel:"email",is_on:true},{channel:"sms",is_on:false},{channel:"email_r2",is_on:true},{channel:"wa",is_on:true}], f=FAKE_SB.from;
   FAKE_SB.from = t => t === "cms_switches" ? { select:()=>({ then:(ok,bad)=>Promise.resolve({data:SW.map(x=>({...x})),error:null}).then(ok,bad) }) } : f(t);
   const r=FAKE_SB.rpc; FAKE_SB.rpc=(n,a)=>{ if(n==="cms_set_switch"){ const x=SW.find(y=>y.channel===a.p_channel); if(x) x.is_on=!!a.p_on; } return r(n,a); };
 })();</script>
