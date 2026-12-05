@@ -114,7 +114,7 @@ Deno.serve(async (req) => {
   if (!c) return json(req, { ok: false, error: "התיק לא נמצא" }, 404);
   // ignore_quiet works ONLY in test mode (CMS_TEST_TO set). Live, the window can't be skipped from the page.
   if (flow === "wa") {                                        // 🟢 WhatsApp click (stage 1, or "send now"); body.only "wa" = resend a failed one
-    const r = await sendWaStage(sb, c, stage, { log: await loadLog(sb, phone), now, auto: false, by, ignoreQuiet: !!body.ignore_quiet, only: body.only === "wa" ? "wa" : undefined });
+    const r = await sendWaStage(sb, c, stage, { log: await loadLog(sb, phone), now, auto: false, by, ignoreQuiet: !!body.ignore_quiet, only: body.only === "wa" ? "wa" : undefined, manual: body.manual === true });   // manual = 💬 sent from the phone, log only
     return json(req, { ...r, error: r.ok ? null : r.errors.join(" · ") });
   }
   const r = await sendStage(sb, c, stage, { log: await loadLog(sb, phone), now, auto: false, by, ignoreQuiet: !!body.ignore_quiet, only, alone: flow ? undefined : alone, flow });

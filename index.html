@@ -222,7 +222,8 @@
     const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
-    return { template: WA_TEMPLATES[stage], lang: "he", params, text };
+    // manual = Yair's SMS text exactly as he wrote it (the "תודה, Smiley" ending is only there because Meta needs it)
+    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: text.replace(/\n\nתודה, Smiley$/, "") };
   }
 
   function render(c, stage, ctx) {
@@ -442,6 +443,10 @@
   // Email/SMS timer (the user's decision 12.11.2026): stage 1 (agent) day 0 -> stage 2 day 3 -> stage 3 letter day 8 -> stage 4 day 11.
   // All counted from the day stage 1 was sent. (The WhatsApp flow keeps its own timing.)
   // Uses ONLY the email/SMS flow: its log and its own status (email_status). The WhatsApp status is not used here.
+  // 💬 WhatsApp MANUAL mode (06.12.2026, owner: no Meta connection). Every stage is a clicker's job: the dashboard
+  // opens the chat in WhatsApp with Yair's text, the clicker sends it from the business phone and clicks "sent".
+  // Nothing is ever sent by the server, so the timer never picks WhatsApp. Set to false once Meta (Cloud API) is connected.
+  const WA_MANUAL = true;
   function track(c, allLog, now, flow) {
     now = now || new Date();
     if (flow === "r2") return trackR2(c, allLog, now);
@@ -464,11 +469,12 @@
       due = next === 1 ? now : next === 2 ? plus(s1, 3) : next === 3 ? plus(s1, 8) : plus(s1, 11);
     }
     const last = log[log.length - 1] || null, lastStage = last ? log.filter(m => m.stage === last.stage) : [];
-    const auto = !!next && next >= 2;                               // stages 2-4 go out by themselves
+    const man = flow === "wa" && WA_MANUAL;
+    const auto = !man && !!next && next >= 2;                       // stages 2-4 go out by themselves (not in 💬 manual mode)
     const sendAt = auto ? nextWindow(due > now ? due : now) : null;   // when the scheduler will actually send it
     return {
       stage, next, due, dueNow: !!due && due <= now, auto, sendAt, sendAtText: sendAt ? when(sendAt) : null,
-      manualDue: next === 1,                                         // only stage 1 waits for an agent's click
+      manualDue: next === 1 || (man && !!due && due <= now),         // stage 1 waits for an agent's click (💬 manual: every due stage)
       blocked: next === 3 && !c.letter_path ? "מכתב בהכנה" : null,
       lastAt: last ? new Date(last.at) : null,
       email: (lastStage.find(m => m.channel === "email") || {}).status || null,     // delivery of the last stage, per channel
@@ -588,7 +594,7 @@
     if (q) (ctx.ignoreQuiet ? warnings : errors).push(q + (ctx.ignoreQuiet ? " (מצב בדיקה: מתעלמים)" : ""));
     let wa = validPhone(c.phone);
     if (!wa) errors.push("אין מספר נייד ישראלי תקין");
-    if ((ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
+    if (!WA_MANUAL && (ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
     // the same deadline the customer already got for this stage in another flow (email / SMS), else a new one like Round 1
     const prev = log.find(m => m.stage === stage && m.due) || all.find(m => m.stage === stage && m.due);
     const due = prev ? prev.due : dueFor(c, stage, all, now);
@@ -600,6 +606,7 @@
   // the scheduler: which automatic stages (2-4) go out right now. Same rules as a manual send (plan), plus the window.
   function autoPick(cases, allLog, now, opt) {
     now = now || new Date(); opt = opt || {};
+    if (opt.flow === "wa" && WA_MANUAL) return [];                  // 💬 manual: the server never sends WhatsApp
     if (quiet(now) && !opt.ignoreQuiet) return [];
     return cases.map(c => ({ c, t: track(c, allLog, now, opt.flow) }))
       .filter(({ t }) => t.auto && t.dueNow && !t.blocked)
@@ -607,7 +614,7 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { WA_MANUAL, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <!-- CMS: ready email replies, copied from supabase/functions/_shared/replies.js by supabase/sync_index.py. Do not edit here. -->
@@ -1153,6 +1160,10 @@ button.kpi:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(20,22,40,
 .mstop .sure,[data-mstop].sure{background:var(--bad);color:#fff;border-color:var(--bad)}
 @media (max-width:900px){.ibx{grid-template-columns:1fr}.ibx.sel .ibl{display:none}.ibx:not(.sel) .ibp{display:none}.ibl{max-height:none}.ibp{position:static}.ibback{display:inline-flex}}
 .btn.send.sure{background:var(--bad);border-color:var(--bad);color:#fff}
+.wast{background:var(--soft);border-radius:12px;padding:14px 16px;font-size:15px;line-height:1.7}.wast ol{margin:0 0 12px;padding-inline-start:20px}
+.btn.pulse{animation:pls 1.2s ease-in-out infinite}@keyframes pls{50%{box-shadow:0 0 0 6px rgba(37,211,102,.35)}}
+.walog{display:grid;gap:10px}.walog label{display:grid;gap:4px;font-size:14px}.walog textarea,.walog input,.walog select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.wlg{display:grid;grid-template-columns:2fr 1fr;gap:10px}.ibt h2+.btn{margin-inline-start:10px}
 .tlogs{margin-top:22px;display:grid;gap:8px}
 .tlogd{padding:0}.tlogd>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:10px 16px;font-size:14px}
 .tlogd>summary::-webkit-details-marker{display:none}.tlogd>summary::before{content:"▸";transition:transform .15s}.tlogd[open]>summary::before{transform:rotate(90deg)}
@@ -1956,9 +1967,10 @@ document.addEventListener("click", e => {
 
 // ---------- the 📥 page: one line per customer (all their replies together), filters + search on top, details on the side ----------
 let IG = null, IK = "", IQ = "", IS = "new";   // IS: list order — "new" (recent/returned-first) or "amount" (biggest debt first)
+const WALOG = { open: false, who: "" };                          // 💬 manual: the "customer wrote" form
 function inbox(){
   const IH = $("#trkInb"); if (!IH) return;
-  const WA = ICH() === "wa", CHL = WA ? "💬 וואטסאפ" : "📧 מייל";
+  const WA = ICH() === "wa", WAM = WA && CMS_SEND.WA_MANUAL, CHL = WA ? "💬 וואטסאפ" : "📧 מייל";
   const when = iso => { const d = new Date(iso), t = new Date();
     return d.toDateString() === t.toDateString() ? "היום " + d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })
       : d.toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); };
@@ -1994,12 +2006,13 @@ function inbox(){
       : rep ? `${rep[2] ? `<img class="shot" src="${rep[2]}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${rep[2]}"><button class="btn sm" data-img="${rep[2]}">העתק תמונה</button>` : ""}<pre>${esc(rep[1])}</pre>
           <div class="btns" style="margin:0">
             ${top.replied_at ? `<span class="chip ok">✉️ נשלחה תשובה${top.replied_by ? " · " + esc(top.replied_by) : ""} · ${when(top.replied_at)}</span>`
+              : WAM ? `<a class="btn send" href="${wa(c.phone, rep[1])}" target="_blank" rel="noopener" data-waopen>📲 פתח בוואטסאפ עם התשובה</a><button class="btn p" data-wadone="${top.id}" data-kind="${esc(top.kind)}">✓ שלחתי</button>`
               : WA ? (Date.now() - new Date(g.last.at) > 864e5 ? `<span class="chip">⏱ עברו 24 שעות מההודעה האחרונה של הלקוח: Meta לא מאפשרים תשובה חופשית</span>`
                 : SW.wa ? `<button class="btn send" data-send="${top.id}">💬 שלח תשובה בוואטסאפ</button>` : `<span class="chip">💬 הוואטסאפ כבוי במתג — לא ניתן לשלוח מכאן</span>`)
               : SW.email ? `<button class="btn send" data-send="${top.id}">✉️ שלח תשובה במייל</button>`
               : `<span class="chip">📧 המייל כבוי במתג — לא ניתן לשלוח מכאן</span>`}
             <button class="btn p" data-copy="${esc(rep[1])}">📋 העתק תשובה</button>${WA ? "" : `<a class="btn" href="${GMSG(top.msg_id)}" target="_blank">📬 ב-Gmail</a>`}</div>
-          <div class="hint">${WA ? `שליחה יוצאת בוואטסאפ של העסק, לאותה שיחה${rep[2] ? ", עם התמונה" : ""}. אפשר רק עד 24 שעות מההודעה האחרונה של הלקוח.` : `שליחה יוצאת מ-collections@ לתוך אותה שיחה במייל (לא מייל חדש)${rep[2] ? ", עם התמונה המצורפת" : ""}.`} התשובה נעולה לנוסח של יאיר. לא משנה סטטוס או טיימר.</div>`
+          <div class="hint">${WAM ? `נפתח הצ'אט בוואטסאפ העסקי עם התשובה של יאיר${rep[2] ? ` (את התמונה: "העתק תמונה" ולהדביק בצ'אט)` : ""}. אחרי השליחה: "✓ שלחתי".` : WA ? `שליחה יוצאת בוואטסאפ של העסק, לאותה שיחה${rep[2] ? ", עם התמונה" : ""}. אפשר רק עד 24 שעות מההודעה האחרונה של הלקוח.` : `שליחה יוצאת מ-collections@ לתוך אותה שיחה במייל (לא מייל חדש)${rep[2] ? ", עם התמונה המצורפת" : ""}.`} התשובה נעולה לנוסח של יאיר. לא משנה סטטוס או טיימר.</div>`
       : `<div class="mute">${top.kind === "call" ? `📞 אין תשובה מוכנה: הלקוח ביקש שיחזרו אליו. <button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>` : top.kind === "sub" ? "אין תשובת מנוי בתיק הזה (לא תיק מנוי). לבדיקה ידנית." : "אין תשובה מוכנה לסוג הזה. לקרוא ולהחליט, או לבחור סוג אחר בהודעה."}</div>`;
     return `<div class="card ibd">
       <div class="ibh"><button class="btn sm ibback" data-ig="">→ לרשימה</button>
@@ -2026,7 +2039,7 @@ function inbox(){
       })()}
     </div>`; };
   IH.innerHTML = `<div class="card ibtop">
-      <div class="ibt"><h2>📥 תשובות מלקוחות · ${CHL}</h2>
+      <div class="ibt"><h2>📥 תשובות מלקוחות · ${CHL}</h2>${WAM ? `<button class="btn send sm" id="walogb">➕ לקוח כתב בוואטסאפ</button>` : ""}
         <div class="ibst"><span><b>${n.open}</b> מחכים לתשובה</span>${n.returned ? `<span><b>${n.returned}</b> 🔁 חזרו אחרי תשובה</span>` : ""}${n.paid ? `<span><b>${n.paid}</b> 💰 שילמו</span>` : ""}<span><b>${n.answered}</b> נענו</span><span><b>${REPLIES.filter(r => new Date(r.at).toDateString() === today).length}</b> הודעות היום</span><span><b>${n.nomatch}</b> לא שויכו</span></div></div>
       <div class="ibf"><div class="fsw">${[["open", "⏳ מחכים (לא ענינו)", n.open], ...(n.returned ? [["returned", "🔁 חזרו אחרי תשובה", n.returned]] : []), ...(n.paid ? [["paid", "💰 שילמו", n.paid]] : []), ["answered", "✉️ נענו", n.answered], ["handled", "✓ טופלו ידנית", n.handled], ["all", "הכל", n.all], ["nomatch", "לא שויכו", n.nomatch]].map(([v, t, x]) => `<button class="${IF === v ? "on" : ""} ${v === "returned" ? "fret" : ""} ${v === "paid" ? "fpaid" : ""}" data-if="${v}">${t} (${x})</button>`).join("")}</div>
         <input id="ibq" type="search" placeholder="🔎 חיפוש: שם, טלפון, מייל, הזמנה או טקסט" value="${esc(IQ)}">
@@ -2034,6 +2047,12 @@ function inbox(){
       <div class="ibk"><button class="kf ${IK ? "" : "on"}" data-ik="">כל הסוגים</button>${Object.entries(RK).filter(([v]) => kc[v]).map(([v, x]) => `<button class="kf ${IK === v ? "on" : ""}" data-ik="${v}">${x[0]} · ${kc[v]}</button>`).join("")}</div>
       <div class="hint">השרת בודק כל 15 דקות. תשובה של לקוח לא עוצרת את הטיימר; כדי לעצור הודעות ללקוח: 🔕 בתוך הכרטיס שלו.</div>
     </div>
+    ${WAM ? `<div class="card walog ${WALOG.open ? "" : "hide"}" id="walog"><h3>➕ רישום הודעה שלקוח שלח לוואטסאפ העסקי</h3>
+      <div class="wlg"><label>לקוח<input id="wlc" list="wlcl" placeholder="שם או טלפון" value="${esc(WALOG.who)}"></label>
+        <datalist id="wlcl">${ALLCASES.map(c => `<option value="${esc(c.name)} · ${esc(local(c.phone))}"></option>`).join("")}</datalist>
+        <label>סוג<select id="wlk">${Object.entries(RK).map(([v, x]) => `<option value="${v}">${x[0]}</option>`).join("")}</select></label></div>
+      <label>מה הלקוח כתב (להדביק מהצ'אט)<textarea id="wlt" rows="3" placeholder="להדביק כאן את ההודעה"></textarea></label>
+      <div class="btns"><button class="btn send" id="wlsave">שמור והצג תשובה מוכנה</button><button class="btn" id="wlx">ביטול</button></div></div>` : ""}
     <div class="ibx ${G ? "sel" : ""}">
       <div class="ibl">${list.map(row).join("") || `<div class="card empty"><div class="big">📭</div>${q || IK ? "אין תוצאות לחיפוש הזה." : IF === "open" ? "אין תשובות שמחכות לטיפול." : IF === "returned" ? "אף אחד לא חזר אחרי שענינו לו." : IF === "paid" ? "אין לקוחות ששילמו וממתינים כאן." : "אין תשובות."}</div>`}</div>
       <div class="ibp">${detail(G)}</div>
@@ -2062,6 +2081,29 @@ function inbox(){
   };
   V.querySelectorAll("[data-ibh]").forEach(b => b.onclick = () => mark([Number(b.dataset.ibh)], b.dataset.to === "1"));
   V.querySelectorAll("[data-iball]").forEach(b => b.onclick = () => { const g = ALL.find(x => x.k === b.dataset.iball); if (g) mark(g.op.map(r => r.id), true); });
+  if (WAM) {
+    const fx = () => { const t = $("#wlt").value; WALOG.who = $("#wlc").value; WALOG.open = !WALOG.open; inbox(); if (WALOG.open) { $("#wlc").focus(); } else void t; };
+    $("#walogb").onclick = fx; $("#wlx").onclick = fx;
+    $("#wlt").oninput = () => { const k = window.CMS_INBOX && window.CMS_INBOX.classify ? window.CMS_INBOX.classify($("#wlt").value) : null; if (k && RK[k]) $("#wlk").value = k; };   // guess the type from the text, same rules as email
+    $("#wlsave").onclick = async () => {
+      const who = $("#wlc").value.trim(), digits = who.replace(/\D/g, "");
+      const c = ALLCASES.find(x => who === `${x.name} · ${local(x.phone)}`) || (digits.length >= 9 && ALLCASES.find(x => x.phone.endsWith(digits.slice(-9))));
+      if (!c) return toast("לבחור לקוח מהרשימה (שם או טלפון)");
+      const text = $("#wlt").value.trim(); if (!text) return toast("להדביק את מה שהלקוח כתב");
+      $("#wlsave").disabled = true;
+      const { data, error } = await SB.functions.invoke("cms-reply-send", { body: { log_wa: { phone: c.phone, kind: $("#wlk").value, text } } });
+      if (error || !data || !data.ok) { $("#wlsave").disabled = false; return toast("לא נשמר: " + ((data && data.error) || (error && error.message) || "שגיאה")); }
+      REPLIES.unshift(data.reply); WALOG.open = false; WALOG.who = ""; IF = "open"; IK = ""; IG = c.phone; inboxCount(); inbox(); toast("💬 נרשם · התשובה המוכנה מוצגת");
+    };
+  }
+  V.querySelectorAll("[data-wadone]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const { data, error } = await SB.functions.invoke("cms-reply-send", { body: { reply_id: Number(b.dataset.wadone), manual: true, kind: b.dataset.kind } });
+    if (error || (data && data.ok === false)) { b.disabled = false; return toast("לא נשמר: " + ((data && data.error) || (error && error.message) || "שגיאה")); }
+    const r = REPLIES.find(x => x.id === Number(b.dataset.wadone)), now = new Date().toISOString(), me = $("#who")?.textContent || "";
+    if (r) { r.replied_at = now; r.replied_by = me; REPLIES.forEach(x => { if (x.phone === r.phone && !x.handled_at) { x.handled_at = now; x.handled_by = me; } }); }
+    toast("📲 נרשם: ענינו ללקוח בוואטסאפ"); inboxCount(); inbox();
+  });
   V.querySelectorAll("[data-send]").forEach(b => b.onclick = () => {                 // send a locked reply, in-thread; two clicks
     if (!b.classList.contains("sure")) { b.dataset.t = b.textContent; b.classList.add("sure"); b.textContent = "⚠️ ללחוץ שוב לשליחה ללקוח";
       return setTimeout(() => { if (b.isConnected) { b.classList.remove("sure"); b.textContent = b.dataset.t; } }, 4000); }
@@ -2382,12 +2424,12 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
   const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
   const { data: log } = await SB.from("cms_messages").select("*").eq("phone", phone);
   const pl = CMS_SEND.plan(c, stage, { log: log || [], ignoreQuiet: TESTQ(), only, flow: flow || only || "email", off: OFF() }), m = pl.msg;
-  const F = pl.flow || "email";
-  const eo = pl.alone === "email", so = pl.alone === "sms", goTxt = only ? `🔁 שלח שוב: ${CH[only]}` : F === "wa" ? "💬 שלח וואטסאפ עכשיו" : pl.channels.email && !pl.channels.sms ? "📧 שלח מייל עכשיו" : pl.channels.sms && !pl.channels.email ? "💬 שלח SMS עכשיו" : "📧💬 שלח עכשיו";
+  const F = pl.flow || "email", WAM = F === "wa" && CMS_SEND.WA_MANUAL;   // 💬 manual: open the chat, send from the phone, then log it
+  const eo = pl.alone === "email", so = pl.alone === "sms", goTxt = only ? `🔁 שלח שוב: ${CH[only]}` : WAM ? `✓ שלחתי · לרשום שלב ${stage}` : F === "wa" ? "💬 שלח וואטסאפ עכשיו" : pl.channels.email && !pl.channels.sms ? "📧 שלח מייל עכשיו" : pl.channels.sms && !pl.channels.email ? "💬 שלח SMS עכשיו" : "📧💬 שלח עכשיו";
   const onlyName = only ? CH[only] : "";
   const li = (cls, t) => `<li class="${cls}">${cls === "er" ? "⛔" : cls === "wn" ? "⚠️" : "✓"} ${esc(t)}</li>`;
   $("#sbox").innerHTML = `
-    <div class="sh"><h3>${FNM[F]} · ${only ? "🔁 שליחה חוזרת · " : ""}שלב ${stage} · ${esc(m.name)} · ${esc(c.name)}</h3><span class="sp"></span><button class="btn sm" id="sx">✕ סגירה</button></div>
+    <div class="sh"><h3>${WAQ && WAM ? `▶ סבב שליחה (${WAQDONE} נרשמו) · ` : ""}${FNM[F]} · ${only ? "🔁 שליחה חוזרת · " : ""}שלב ${stage} · ${esc(m.name)} · ${esc(c.name)}</h3><span class="sp"></span><button class="btn sm" id="sx">✕ סגירה</button></div>
     <div class="sg">
       <div class="sl">
         <h4>נשלח אל</h4>
@@ -2396,11 +2438,14 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
         <ul class="chk">${pl.errors.map(e => li("er", e)).join("")}${pl.warnings.map(w => li("wn", w)).join("")}${pl.ok && !pl.warnings.length ? li("okk", "הכל תקין") : ""}</ul>
         <h4>אחרי השליחה</h4>
         <div>${only ? `הסטטוס לא משתנה (השלב כבר נשלח), רק נרשם בהיסטוריה.` : `סטטוס ${FNM[F]}: <b>${esc(pl.statusAfter)}</b> <span class="mute">(${F === "wa" ? "המייל וה-SMS" : F === "sms" ? "המייל והוואטסאפ" : "ה-SMS והוואטסאפ"} לא משתנים)</span>`} · מועד אחרון ללקוח: <b>${esc(pl.due)}</b>${only ? " (אותו מועד)" : ""}</div>
-        ${F === "wa" ? `<h4>💬 הודעת וואטסאפ · תבנית ${esc(m.wa.template)}</h4><div class="bub">${esc(m.wa.text)}</div>` : ""}
+        ${WAM ? `<h4>💬 הנוסח של יאיר · שלב ${stage}</h4><div class="bub">${esc(m.wa.manual)}</div>` : F === "wa" ? `<h4>💬 הודעת וואטסאפ · תבנית ${esc(m.wa.template)}</h4><div class="bub">${esc(m.wa.text)}</div>` : ""}
         ${pl.to.sms ? `<h4>💬 SMS · ${m.smsInfo.len} תווים · ${m.smsInfo.parts} ${m.smsInfo.parts === 1 ? "הודעה" : "חלקים"}</h4><div class="bub">${esc(m.sms)}</div>` : ""}
       </div>
       <div>
-        ${F === "wa" ? `<div class="empty">💬 וואטסאפ דרך Meta (Cloud API): הנוסח של יאיר כתבנית מאושרת.<br>המייל וה-SMS נשלחים בנפרד, מהטאבים שלהם.</div>`
+        ${WAM ? `<div class="wast"><ol><li><b>📲 פתח בוואטסאפ</b>: נפתח הצ'אט עם הלקוח והנוסח כבר כתוב.</li><li>בוואטסאפ: <b>שולחים</b> (בלי לשנות את הנוסח).</li><li>חוזרים לכאן ולוחצים <b>✓ שלחתי</b>: השלב נרשם, הסטטוס זז, והעמלה נרשמת לך.</li></ol>
+          ${pl.ok ? `<a class="btn send big" id="swa" href="${wa(pl.to.wa, m.wa.manual)}" target="_blank" rel="noopener">📲 פתח בוואטסאפ</a>` : ""}
+          <div class="mute" style="margin-top:8px">צריך להיות מחובר במחשב לוואטסאפ העסקי (WhatsApp Desktop או web.whatsapp.com).</div></div>`
+          : F === "wa" ? `<div class="empty">💬 וואטסאפ דרך Meta (Cloud API): הנוסח של יאיר כתבנית מאושרת.<br>המייל וה-SMS נשלחים בנפרד, מהטאבים שלהם.</div>`
           : pl.to.email ? `<div class="mh"><div class="mute">מאת: Smiley · מחלקת הכספים</div><div class="s">${esc(m.subject)}</div><div class="mute">${esc(m.pre)}</div>
           ${m.attach ? `<span class="att">📎 ${esc(m.attach)}</span>` : ""}</div><iframe id="sif" title="תצוגת המייל"></iframe>`
           : only === "sms" ? `<div class="empty">שליחה חוזרת של ה-SMS בלבד. המייל לא נשלח שוב.</div>`
@@ -2411,24 +2456,40 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
     </div>
     <div class="sf">
       <button class="btn send big" id="sgo" ${pl.ok ? "" : "disabled style='opacity:.45;cursor:not-allowed'"}>${goTxt}</button>
-      <button class="btn" id="sx2">ביטול</button>
+      <button class="btn" id="sx2">${WAQ && WAM ? "⏹ סיום הסבב" : "ביטול"}</button>${WAQ && WAM ? `<button class="btn" id="sskip">דלג ללקוח הבא ←</button>` : ""}
       <span class="mute" style="font-size:13px">${!pl.ok ? "אי אפשר לשלוח: ראו את הבדיקות מימין." : only ? `הלחיצה שולחת ללקוח ${onlyName} אמיתי, רק את הערוץ הזה.` : pl.channels.email && !pl.channels.sms ? "הלחיצה שולחת ללקוח מייל אמיתי בלבד. SMS לא יישלח." : pl.channels.sms && !pl.channels.email ? "הלחיצה שולחת ללקוח SMS אמיתי בלבד. מייל לא יישלח." : "הלחיצה שולחת ללקוח מייל ו-SMS אמיתיים."}</span>
     </div>`;
   if ($("#sif")) $("#sif").srcdoc = m.html;
   $("#sm").classList.remove("hide");
-  const close = () => $("#sm").classList.add("hide");
+  let close = () => $("#sm").classList.add("hide");
+  if (WAM && $("#swa")) $("#swa").onclick = () => { $("#swa").classList.remove("send"); $("#sgo").classList.add("pulse"); };
+  if ($("#sskip")) $("#sskip").onclick = () => { WAQSKIP.add(phone); waQueue(); };
+  if (WAM) { const x = close; close = () => { WAQ = false; x(); }; }
   $("#sx").onclick = close; $("#sx2").onclick = close; $("#sm").onclick = e => { if (e.target.id === "sm") close(); };   // no "return false": that would cancel clicks inside the window (radio buttons)
   $("#sgo").onclick = async () => {
     if (!pl.ok) return;
     $("#sgo").disabled = true; $("#sgo").textContent = "שולח…";
     // the server (Edge Function cms-send) checks every rule again, sends, logs and moves the email/SMS status
-    const { data, error } = await SB.functions.invoke("cms-send", { body: { phone, stage, ignore_quiet: TESTQ(), flow: F, ...(only ? { only } : {}) } });
+    const { data, error } = await SB.functions.invoke("cms-send", { body: { phone, stage, ignore_quiet: TESTQ(), flow: F, ...(only ? { only } : {}), ...(WAM ? { manual: true } : {}) } });
     const why = error ? error.message : data && !data.ok ? data.error || (data.errors || []).join(" · ") : "";
     if (why) { $("#sgo").textContent = goTxt; $("#sgo").disabled = false; await load(); return toast("לא נשלח: " + why); }
+    if (WAM) { const q = WAQ; $("#sm").classList.add("hide"); toast(`📲 שלב ${stage} נרשם · ${c.name}`); await load(); if (q) { WAQDONE++; waQueue(); } else if (EP === phone) openEmail(phone, F); return; }
     close(); toast(only ? `🔁 שלב ${stage}: ${CH[only]} נשלח שוב` : `שלב ${stage} נשלח: ${data.sent.map(x => CH[x]).join(" + ")}${data.failed && data.failed.length ? ` · נכשל: ${data.failed.map(x => CH[x]).join(" + ")}` : ""} · סטטוס ${FNM[F]}: ${data.statusAfter}`);
     await load(); if (EP === phone) openEmail(phone, F);
   };
 }
+// ▶ send round (💬 manual): goes through every customer whose WhatsApp stage is due, oldest due first, one window at a time
+let WAQ = false, WAQDONE = 0; const WAQSKIP = new Set();
+function waQueue(start){
+  if (start) { WAQ = true; WAQDONE = 0; WAQSKIP.clear(); }
+  const now = new Date();
+  const nx = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, MSGS, now, "wa") }))
+    .filter(x => x.t.manualDue && !x.t.closed && !x.t.waiting && !x.t.blocked && !WAQSKIP.has(x.c.phone))
+    .sort((a, b) => (a.t.due || 0) - (b.t.due || 0))[0];
+  if (!nx) { WAQ = false; $("#sm").classList.add("hide"); return toast(`✓ הסבב הסתיים · ${WAQDONE} נרשמו`); }
+  WAQ = true; openSend(nx.c.phone, nx.t.next, undefined, "wa");
+}
+
 // the tab bar is pinned on top (desktop): sticky panels start below it, so the bar never covers them
 // (measured live: only while the bar is really stuck at the top of the screen; 0 on phones, where it sits at the bottom)
 const navH = () => { const n = $("#nav"); if (!n) return; const r = n.getBoundingClientRect();
@@ -2506,7 +2567,7 @@ const inD = d => { const n = Math.ceil((d - Date.now()) / 864e5); return n <= 1 
 function phaseLine(t){
   const NMS = t.round === 2 ? CMS_SEND.R2.names : CMS_T.NAMES, cur = t.stage ? `${t.round === 2 ? "סבב 2 · " : ""}שלב ${t.stage} · ${NMS[t.stage]}` : "עוד לא נשלח";
   const nx = t.closed ? "התיק סגור" : t.waiting ? "מושהה" : t.talking ? "מושהה (בתהליך)" : !t.next ? "כל השלבים נשלחו"
-    : t.manualDue ? "הבא: שלב 1 · ממתין ללחיצה" : `הבא: שלב ${t.next} · ${t.sendAtText}${t.blocked ? " · " + t.blocked : ""}`;
+    : t.manualDue ? `הבא: שלב ${t.next} · ממתין ללחיצה` : `הבא: שלב ${t.next} · ${t.sendAtText || (t.due ? CMS_SEND.when(t.due) : "")}${t.blocked ? " · " + t.blocked : ""}`;
   return `<div class="phl"><span class="ph1">📍 ${cur}</span><span class="ph2">${nx}</span></div>`;
 }
 // one tab per channel: 📧 מייל (with the stage board and the send buttons: email is the main message) and 📱 SMS
@@ -2524,6 +2585,7 @@ function tracking(){
 }
 function trackSec(R2V){
   const CHN = VIEW === "sms" ? "sms" : VIEW === "wab" ? "wa" : "email", isE = CHN === "email", isW = CHN === "wa", OTH = isE ? "ה-SMS" : "המייל";
+  const WAM = isW && CMS_SEND.WA_MANUAL;                           // 💬 manual mode: every stage is sent by hand from the business WhatsApp
   const UN = isE ? "מייל" : isW ? "וואטסאפ" : "SMS", UNS = isE ? "מיילים" : isW ? "הודעות וואטסאפ" : "SMS";
   const X = R2V ? "2" : "", HOST = $("#trk" + (R2V ? "2" : "1")), LOGHOST = $("#trkLog" + (R2V ? "2" : "1")), TF = R2V ? TF2 : TF1, $h = q => HOST.querySelector(q), $$h = q => HOST.querySelectorAll(q);
   const TFL = R2V ? "r2" : CHN, SWK = R2V ? "email_r2" : CHN;      // 📧 page: Round 1 / Round 2 view
@@ -2548,7 +2610,7 @@ function trackSec(R2V){
       ${phaseLine(t)}
       ${t.lastAt ? `<div class="tl">נשלח ${ago(t.lastAt)} · ${NM} ${DLV(t[CHN], lastMsg(c.phone, CHN))}</div>` : t.stage ? `<div class="tl mute">סומן ידנית בסטטוס</div>` : `<div class="tl mute">${c.latest && jday(c.latest) === today ? "🆕 נכנס היום" : "עוד לא נשלח דבר"}</div>`}
       ${badIn(c.phone) ? `<div class="tl er">⚠ ${isE ? "מייל חזר / נכשל: לבדוק כתובת" : UN + " לא נמסר"}</div>` : ""}
-      ${t.next ? t.manualDue ? `<div class="tn"><span class="er">לשלוח שלב 1 עכשיו</span><button class="btn send sm" data-tsend="${c.phone}|1">${NM} שלח</button></div>`
+      ${t.next ? t.manualDue ? `<div class="tn"><span class="er">לשלוח שלב ${t.next} עכשיו</span><button class="btn send sm" data-tsend="${c.phone}|${t.next}">${WAM ? "📲 שלב " + t.next : NM + " שלח"}</button></div>`
         : ""
         : t.talking ? `<div class="tn wn">בתהליך מול הלקוח · השלב הבא לא נשלח לבד</div>` : `<div class="tn mute">כל השלבים נשלחו</div>`}
     </div>`;
@@ -2564,19 +2626,22 @@ function trackSec(R2V){
   HOST.innerHTML = `
     ${isE ? `<div class="r2h"><h2>${R2V ? "📧 סבב 2 · אותם 4 מיילים שוב" : "📧 סבב 1 · 4 שלבים"}</h2>
       <span class="mute">${R2V ? `לכל מי שלא שילם, ${CMS_SEND.R2.after} ימים אחרי שלב 4 של סבב 1. אותם מיילים ואותם ימים, מייל בלבד, הכול אוטומטי.` : "פנייה ראשונה ידנית, שלבים 2–4 אוטומטיים."}</span></div>` : ""}
-    <div class="card swbar"><b>מתג ${NM}</b>
+    ${WAM ? `<div class="card swbar wam"><b>📲 וואטסאפ ידני</b>
+      <span class="mute">"📲 פתח בוואטסאפ" פותח את הצ'אט בוואטסאפ העסקי עם הנוסח של יאיר. שולחים, ואז "✓ שלחתי" רושם את השלב. שום דבר לא נשלח לבד.</span><span class="sp"></span>
+      <button class="btn send" id="waq" ${due.length ? "" : "disabled"}>▶ סבב שליחה · ${due.length} לקוחות</button></div>` : `<div class="card swbar"><b>מתג ${NM}</b>
       <button class="btn sw ${on ? "on" : "off"}" data-sw="${SWK}" title="${SW[SWK + "_by"] ? "שונה לאחרונה: " + esc(SW[SWK + "_by"]) : ""}">${NM}: <b>${on ? "פועל" : "כבוי"}</b> <span class="mute">· ${on ? "לכבות" : "להפעיל"}</span></button>
-      <span class="mute">${on ? `פועל: ${isW ? "הודעות וואטסאפ יוצאות" : UNS + " יוצאים"} בכל השלבים${isW ? " (בקצב איטי ואקראי, כדי לשמור על איכות המספר ב-Meta)" : ""}` : `כבוי: לא יוצא ${UN} בכלל, גם לא בשלבים האוטומטיים`}${othOn ? "" : ` · ⚠ גם ${OTH} כבוי`}</span></div>
+      <span class="mute">${on ? `פועל: ${isW ? "הודעות וואטסאפ יוצאות" : UNS + " יוצאים"} בכל השלבים${isW ? " (בקצב איטי ואקראי, כדי לשמור על איכות המספר ב-Meta)" : ""}` : `כבוי: לא יוצא ${UN} בכלל, גם לא בשלבים האוטומטיים`}${othOn ? "" : ` · ⚠ גם ${OTH} כבוי`}</span></div>`}
     <div class="kpis tk">
       ${R2V ? `<button class="kpi main" data-tf="new"><b>${autoQ.length}</b><span>בתור האוטומטי של סבב 2</span><small>${autoQ.filter(x => x.t.dueNow).length} הגיע זמנם</small></button>
       <button class="kpi" data-tf="new"><b>${cols[0].length}</b><span>ממתינים לסבב 2</span><small>${CMS_SEND.R2.after} ימים אחרי שלב 4</small></button>`
-      : true ? `<button class="kpi main" data-tf="due"><b>${due.length}</b><span>לשלוח עכשיו (שלב 1)</span><small>⏱ ${autoQ.length} בתור האוטומטי (שלבים 2–4)</small></button>
+      : true ? `<button class="kpi main" data-tf="due"><b>${due.length}</b><span>לשלוח עכשיו ${WAM ? "(כל השלבים)" : "(שלב 1)"}</span><small>${WAM ? `${act.filter(x => x.t.next && !x.t.manualDue).length} מתוזמנים לימים הבאים` : `⏱ ${autoQ.length} בתור האוטומטי (שלבים 2–4)`}</small></button>
       <button class="kpi" data-tf="new"><b>${cols[0].length}</b><span>חדשים שעוד לא קיבלו כלום</span><small>${newToday ? `🆕 ${newToday} נכנסו היום` : "&nbsp;"}</small></button>`
       : `<button class="kpi" data-tf="all"><b>${M.length}</b><span>${UNS} שנשלחו</span><small>מאז ההתחלה</small></button>
       <button class="kpi" data-tf="wait"><b>${wait}</b><span>ממתינים לאישור מסירה</span><small>&nbsp;</small></button>`}
       <button class="kpi" data-tf="today"><b>${sentToday.length}</b><span>${UNS} שנשלחו היום</span><small>${new Set(sentToday.map(m => m.phone)).size} לקוחות</small></button>
-      <button class="kpi" data-tf="dlv"><b>${M.length ? Math.round(dlv * 100 / M.length) : 100}%</b><span>נמסרו</span><small>${dlv} מתוך ${M.length}</small></button>
-      <button class="kpi ${bad.length ? "bad" : ""}" data-tf="failed"><b>${bad.length}</b><span>${isE ? "נכשלו / חזרו" : "לא נמסרו"}</span><small>${bad.length ? "ללחוץ לרשימה" : "&nbsp;"}</small></button>
+      ${WAM ? `<button class="kpi" data-tf="all"><b>${M.length}</b><span>שלבים שנשלחו ידנית</span><small>מאז ההתחלה</small></button>
+      <button class="kpi ${inboxGroups("wa").filter(g => g.state === "open" && !g.paid).length ? "bad" : ""}" id="waRepK"><b>${inboxGroups("wa").filter(g => g.state === "open" && !g.paid).length}</b><span>לקוחות שכתבו ומחכים לתשובה</span><small>ללחוץ לתשובות</small></button>` : `<button class="kpi" data-tf="dlv"><b>${M.length ? Math.round(dlv * 100 / M.length) : 100}%</b><span>נמסרו</span><small>${dlv} מתוך ${M.length}</small></button>
+      <button class="kpi ${bad.length ? "bad" : ""}" data-tf="failed"><b>${bad.length}</b><span>${isE ? "נכשלו / חזרו" : "לא נמסרו"}</span><small>${bad.length ? "ללחוץ לרשימה" : "&nbsp;"}</small></button>`}
     </div>
     ${bad.length ? `<div class="card swbar rsn"><b>למה נכשלו</b>${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip bad" data-tf="failed" title="ללחוץ לרשימה">${esc(k)} · ${n}</span>`).join("")}
       ${isE || isW ? "" : `<span class="mute">SMS שלא נמסר ליד מייל שנמסר עדיין נחשב הצלחה בתיק</span>`}</div>` : ""}
@@ -2630,6 +2695,8 @@ function trackSec(R2V){
     if (error) { toast("לא נשמר: " + error.message); return tracking(); }
     SW[ch] = to; toast(`${SWN[ch]} ${to ? "הופעל" : "כובה"} לכל השליחות`); tracking();
   });
+  if ($h("#waq")) $h("#waq").onclick = () => waQueue(true);
+  if ($h("#waRepK")) $h("#waRepK").onclick = () => $("#trkInb").scrollIntoView({ behavior: "smooth" });
   $$h("[data-tsend]").forEach(b => b.onclick = e => { e.stopPropagation(); const [p, s] = b.dataset.tsend.split("|"); openSend(p, Number(s), undefined, CHN); });
   LOGHOST.querySelectorAll("[data-resend]").forEach(b => { b.onclick = e => { e.stopPropagation(); const [p, s, ch] = b.dataset.resend.split("|"); openSend(p, Number(s), ch, ch); }; });
   LOGHOST.querySelectorAll("[data-open]").forEach(r => r.onclick = () => openEmail(r.dataset.open, CHN));

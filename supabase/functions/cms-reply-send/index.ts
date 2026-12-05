@@ -8,7 +8,7 @@
 //  - it NEVER changes a status, a stage or the timer. It only marks the reply handled/replied.
 //  - a self-test path ({selftest:true,to}) sends two threaded emails to a chosen non-customer address, to prove
 //    threading works, guarded by the server key. It touches no customer and no CMS_TEST_TO.
-import { admin, agent, json, loadCase, env, sendingOn, testMode, isTestRecipient, switchesOff, REPLIES } from "../_shared/cms.ts";
+import { admin, agent, json, loadCase, env, sendingOn, testMode, isTestRecipient, switchesOff, REPLIES, R } from "../_shared/cms.ts";
 import { sendEmail, sendEmailReply, emailReady } from "../_shared/email.ts";
 import { sendWaReply, waReady } from "../_shared/wa.ts";
 
@@ -53,12 +53,15 @@ Deno.serve(async (req) => {
   // ---------- a clicker's send ----------
   const by = await agent(sb, req);
   if (!by) return json(req, { ok: false, error: "צריך להתחבר מחדש" });
+  // 💬 manual mode: a clicker logs a WhatsApp message the customer wrote to the business phone (no Meta connection)
+  if (body.log_wa) return waLogIncoming(sb, req, body.log_wa, by);
   const id = Number(body.reply_id);
   if (!Number.isInteger(id) || id <= 0) return json(req, { ok: false, error: "reply_id לא תקין" });
 
   const { data: reply } = await sb.from("cms_replies").select("*").eq("id", id).maybeSingle();
   if (!reply) return json(req, { ok: false, error: "התשובה לא נמצאה" });
   if (reply.replied_at) return json(req, { ok: false, error: "כבר נשלחה תשובה לפנייה הזו" });
+  if (String(reply.msg_id || "").startsWith("wa:") && body.manual === true && R.WA_MANUAL) return waReplyManual(sb, req, reply, body, by);
   if (String(reply.msg_id || "").startsWith("wa:")) return waReplySend(sb, req, reply, body, by);   // 💬 a WhatsApp reply is answered in WhatsApp
   if (!reply.from_email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reply.from_email)) return json(req, { ok: false, error: "אין כתובת מייל תקינה לפנייה" });
   if (!reply.msg_id) return json(req, { ok: false, error: "חסר מזהה הודעה לשרשור" });
@@ -143,4 +146,33 @@ async function waReplySend(sb: any, req: Request, reply: any, body: any, by: str
     await sb.from("cms_replies").update({ replied_at: null, replied_by: null }).eq("id", id);
     return json(req, { ok: false, error: "שליחה נכשלה: " + String((e as Error).message || e).slice(0, 200) });
   }
+}
+
+// 💬 manual mode, incoming: {phone, kind, text} typed / pasted by a clicker. Stored like a Meta webhook reply
+// (msg_id "wa:m:…"), so it shows in the 💬 replies list with the same filters, ready replies and "handled" marks.
+// deno-lint-ignore no-explicit-any
+async function waLogIncoming(sb: any, req: Request, x: any, by: string) {
+  if (!R.WA_MANUAL) return json(req, { ok: false, error: "רישום ידני רק במצב ידני" });
+  const phone = String(x?.phone || "").replace(/\D/g, "");
+  const text = String(x?.text || "").trim().slice(0, 500);
+  const kind = typeof x?.kind === "string" && /^[a-z_]{2,20}$/.test(x.kind) ? x.kind : "other";
+  if (!text) return json(req, { ok: false, error: "חסר טקסט: להדביק את מה שהלקוח כתב" });
+  const { data: known } = await sb.from("coll_cases").select("phone").eq("phone", phone).maybeSingle();
+  if (!known) return json(req, { ok: false, error: "הלקוח לא נמצא" });
+  const { data, error } = await sb.from("cms_replies").insert({ msg_id: "wa:m:" + crypto.randomUUID(), phone, from_email: null,
+    subject: "💬 וואטסאפ", snippet: text, kind, kind_by: by, at: new Date().toISOString() }).select("*").single();
+  if (error) return json(req, { ok: false, error: "לא נשמר: " + error.message });
+  return json(req, { ok: true, reply: data });
+}
+
+// 💬 manual mode, outgoing: the clicker sent Yair's ready reply from the business phone -> mark it answered (one per reply, atomic)
+// deno-lint-ignore no-explicit-any
+async function waReplyManual(sb: any, req: Request, reply: any, body: any, by: string) {
+  const sendKind = (typeof body.kind === "string" && body.kind.trim()) ? body.kind.trim() : reply.kind;
+  const now = new Date().toISOString();
+  const { data: claimed } = await sb.from("cms_replies").update({ replied_at: now, replied_by: by }).eq("id", reply.id).is("replied_at", null).select("id");
+  if (!claimed || !claimed.length) return json(req, { ok: false, error: "כבר נרשמה תשובה לפנייה הזו" });
+  await sb.from("cms_replies").update({ handled_at: now, handled_by: by }).eq("phone", reply.phone).is("handled_at", null);
+  await sb.from("cms_runs").insert({ kind: "reply", sent: 0, note: `💬 תשובה (${sendKind}) נשלחה ידנית מהטלפון · ${by}` });
+  return json(req, { ok: true });
 }

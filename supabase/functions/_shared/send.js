@@ -200,6 +200,10 @@
   // Email/SMS timer (the user's decision 12.11.2026): stage 1 (agent) day 0 -> stage 2 day 3 -> stage 3 letter day 8 -> stage 4 day 11.
   // All counted from the day stage 1 was sent. (The WhatsApp flow keeps its own timing.)
   // Uses ONLY the email/SMS flow: its log and its own status (email_status). The WhatsApp status is not used here.
+  // 💬 WhatsApp MANUAL mode (06.12.2026, owner: no Meta connection). Every stage is a clicker's job: the dashboard
+  // opens the chat in WhatsApp with Yair's text, the clicker sends it from the business phone and clicks "sent".
+  // Nothing is ever sent by the server, so the timer never picks WhatsApp. Set to false once Meta (Cloud API) is connected.
+  const WA_MANUAL = true;
   function track(c, allLog, now, flow) {
     now = now || new Date();
     if (flow === "r2") return trackR2(c, allLog, now);
@@ -222,11 +226,12 @@
       due = next === 1 ? now : next === 2 ? plus(s1, 3) : next === 3 ? plus(s1, 8) : plus(s1, 11);
     }
     const last = log[log.length - 1] || null, lastStage = last ? log.filter(m => m.stage === last.stage) : [];
-    const auto = !!next && next >= 2;                               // stages 2-4 go out by themselves
+    const man = flow === "wa" && WA_MANUAL;
+    const auto = !man && !!next && next >= 2;                       // stages 2-4 go out by themselves (not in 💬 manual mode)
     const sendAt = auto ? nextWindow(due > now ? due : now) : null;   // when the scheduler will actually send it
     return {
       stage, next, due, dueNow: !!due && due <= now, auto, sendAt, sendAtText: sendAt ? when(sendAt) : null,
-      manualDue: next === 1,                                         // only stage 1 waits for an agent's click
+      manualDue: next === 1 || (man && !!due && due <= now),         // stage 1 waits for an agent's click (💬 manual: every due stage)
       blocked: next === 3 && !c.letter_path ? "מכתב בהכנה" : null,
       lastAt: last ? new Date(last.at) : null,
       email: (lastStage.find(m => m.channel === "email") || {}).status || null,     // delivery of the last stage, per channel
@@ -346,7 +351,7 @@
     if (q) (ctx.ignoreQuiet ? warnings : errors).push(q + (ctx.ignoreQuiet ? " (מצב בדיקה: מתעלמים)" : ""));
     let wa = validPhone(c.phone);
     if (!wa) errors.push("אין מספר נייד ישראלי תקין");
-    if ((ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
+    if (!WA_MANUAL && (ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
     // the same deadline the customer already got for this stage in another flow (email / SMS), else a new one like Round 1
     const prev = log.find(m => m.stage === stage && m.due) || all.find(m => m.stage === stage && m.due);
     const due = prev ? prev.due : dueFor(c, stage, all, now);
@@ -358,6 +363,7 @@
   // the scheduler: which automatic stages (2-4) go out right now. Same rules as a manual send (plan), plus the window.
   function autoPick(cases, allLog, now, opt) {
     now = now || new Date(); opt = opt || {};
+    if (opt.flow === "wa" && WA_MANUAL) return [];                  // 💬 manual: the server never sends WhatsApp
     if (quiet(now) && !opt.ignoreQuiet) return [];
     return cases.map(c => ({ c, t: track(c, allLog, now, opt.flow) }))
       .filter(({ t }) => t.auto && t.dueNow && !t.blocked)
@@ -365,5 +371,5 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { WA_MANUAL, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
