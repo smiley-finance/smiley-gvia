@@ -1,4 +1,15 @@
 -- CMS: remove everything the CMS added. coll_* tables and the WhatsApp flow are not touched.
+-- email Round 2 (20261205000015): stop Round 2 and remove its columns (Round 1 rows have round = null and are not touched)
+delete from public.cms_switches where channel = 'email_r2';
+alter table public.cms_switches drop constraint if exists cms_switches_channel_check;
+alter table public.cms_switches add constraint cms_switches_channel_check check (channel in ('email','sms'));
+drop function if exists public.cms_set_r2_status(text, text, text);
+-- (only if no Round 2 message was ever sent; otherwise keep these columns, Round 2 is already off by the switch)
+create unique index if not exists cms_messages_once on public.cms_messages (phone, stage, channel) where status not in ('failed','bounced');
+drop index if exists public.cms_messages_once_r;
+alter table if exists public.cms_cases drop column if exists r2_status, drop column if exists r2_touched_at, drop column if exists r2_last_at;
+alter table if exists public.cms_events drop column if exists round;
+alter table if exists public.cms_messages drop column if exists round;
 -- commission backfill (20261116000008): put the agent mark back where it was, then drop the backup
 update public.coll_cases c set agent_touched_at = b.old_agent_touched_at from public.cms_backfill_commission b where b.phone = c.phone and c.agent_touched_at = b.new_agent_touched_at;
 drop table if exists public.cms_backfill_commission;

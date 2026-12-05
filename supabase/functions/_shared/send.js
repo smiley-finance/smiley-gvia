@@ -105,8 +105,9 @@
     if (STOP.includes(e)) return e;
     return allLog.some(m => m.phone === c.phone && m.channel === "sms") ? e : "חדש";
   }
+  const rnd = m => m.round || 1;                                 // null round = Round 1 (every message from before 05.12.2026)
   function view(c, allLog, flow) {
-    const mine = allLog.filter(m => m.phone === c.phone);
+    const mine = allLog.filter(m => m.phone === c.phone && rnd(m) === 1);
     if (flow !== "email" && flow !== "sms") return { c, log: mine };
     const log = mine.filter(m => m.channel === flow);
     if (flow === "email") return { c, log };
@@ -118,8 +119,9 @@
 
   function plan(c, stage, ctx) {
     ctx = ctx || {};
+    if (ctx.flow === "r2") return planR2(c, stage, ctx);
     const flow = ctx.flow === "email" || ctx.flow === "sms" ? ctx.flow : null;
-    const all = (ctx.log || []).filter(m => m.phone === c.phone);
+    const all = (ctx.log || []).filter(m => m.phone === c.phone && rnd(m) === 1);
     const V = view(c, all, flow);
     c = V.c;
     const now = ctx.now || new Date(), log = V.log;
@@ -195,6 +197,7 @@
   // Uses ONLY the email/SMS flow: its log and its own status (email_status). The WhatsApp status is not used here.
   function track(c, allLog, now, flow) {
     now = now || new Date();
+    if (flow === "r2") return trackR2(c, allLog, now);
     const V = view(c, allLog, flow); c = V.c;
     const log = V.log.sort((a, b) => a.at.localeCompare(b.at));
     const ok = log.filter(m => m.status !== "failed");
@@ -228,6 +231,87 @@
     };
   }
 
+
+  // ---------- EMAIL ROUND 2 (05.12.2026, owner's decision) ----------
+  // A second round of 4 emails, EMAIL ONLY, made ONLY of Yair's Round 1 templates (no new wording).
+  // Round 1 numbers (sends -> paid within 3 days): stage 3 letter 9.1%, stage 1 5.3%, stage 2 4.0%, stage 4 3.8%.
+  // So Round 2 leads with the letter, then the full details, the letter again, and the final countdown:
+  //   R2-1 = Round 1 stage 4 + 7 days -> template 3 (warning letter + PDF, NEW deadline, 14 days)
+  //   R2-2 = R2-1 + 4 days            -> template 1 (first message: full debt + order details)
+  //   R2-3 = R2-1 + 9 days            -> template 3 (warning letter again)
+  //   R2-4 = R2-1 + 13 days           -> template 4 (final reminder, counts down to the same deadline)
+  // All 4 go out by themselves (timer) inside the same window. Its own status (r2_status) and switch (email_r2, starts OFF).
+  // A customer who paid, is closed / waiting / on hold / talking in Round 1, or bounced, never enters Round 2.
+  const R2 = { after: 7, at: { 2: 4, 3: 9, 4: 13 }, tpl: { 1: 3, 2: 1, 3: 3, 4: 4 }, dueDays: 14,
+    status: { 1: "נשלח מכתב התראה", 2: "נשלחה הודעה", 3: "נשלח מכתב התראה", 4: "תזכורת אחרונה נשלחה" },
+    names: { 1: "מכתב התראה", 2: "פירוט החוב", 3: "מכתב התראה (שוב)", 4: "תזכורת אחרונה" } };
+  const okSent = m => m.status !== "failed" && m.status !== "bounced";
+  function r2Parts(c, allLog) {
+    const mine = allLog.filter(m => m.phone === c.phone);
+    const r1 = mine.filter(m => rnd(m) === 1 && m.channel === "email"), log = mine.filter(m => rnd(m) === 2 && m.channel === "email")
+      .sort((a, b) => a.at.localeCompare(b.at));
+    const r1s4 = r1.filter(m => m.stage === 4 && okSent(m)).map(m => m.at).sort()[0] || null;
+    return { r1, log, r1s4: r1s4 ? new Date(r1s4) : null, st: c.r2_status || "חדש", r1st: c.email_status || "חדש" };
+  }
+  function planR2(c, stage, ctx) {
+    const now = ctx.now || new Date(), errors = [], warnings = [];
+    const all = (ctx.log || []).filter(m => m.phone === c.phone);
+    const { log, r1s4, st, r1st } = r2Parts(c, all);
+    const sent = s => log.some(m => m.stage === s && okSent(m));
+    const only = ctx.only === "email" ? "email" : null;
+    if (![1, 2, 3, 4].includes(stage)) errors.push("שלב לא תקין");
+    if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
+    if (STOP.includes(r1st)) errors.push(`בסבב 1 התיק בסטטוס "${r1st}": לא נכנס לסבב 2`);
+    if (st === "סגור") errors.push("סבב 2 סגור לתיק הזה");
+    if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
+    if (st === HOLD) errors.push("סבב 2 בבדיקה/המתנה");
+    if (st === "בתהליך") errors.push("בשיחה עם הלקוח: אין שליחה אוטומטית");
+    if (only) {
+      if (!log.some(m => m.stage === stage)) errors.push(`סבב 2 שלב ${stage} עוד לא נשלח`);
+      else if (log.some(m => m.stage === stage && okSent(m))) errors.push(`סבב 2 שלב ${stage} נשלח: אין מה לשלוח שוב`);
+    } else {
+      if (sent(stage)) errors.push(`סבב 2 שלב ${stage} כבר נשלח ללקוח הזה`);
+      if (all.some(m => m.channel === "email" && m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלח ללקוח מייל היום. שלב אחד ביום לכל היותר");
+      if (stage === 1 && !r1s4) errors.push("סבב 1 עוד לא הסתיים (שלב 4 לא נשלח)");
+      if (stage === 1 && r1s4 && +now < +r1s4 + R2.after * DAY) errors.push(`סבב 2 מתחיל ${R2.after} ימים אחרי שלב 4`);
+      if (stage > 1 && !sent(stage - 1)) errors.push(`קודם לשלוח את סבב 2 שלב ${stage - 1}`);
+    }
+    const tpl = R2.tpl[stage];
+    if (tpl === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
+    const q = quiet(now);
+    if (q) (ctx.ignoreQuiet ? warnings : errors).push(q + (ctx.ignoreQuiet ? " (מצב בדיקה: מתעלמים)" : ""));
+    let email = validEmail(c.email);
+    if (!email) errors.push("אין כתובת מייל תקינה: סבב 2 הוא מייל בלבד");
+    const bounced = email && all.some(m => m.channel === "email" && m.status === "bounced" && String(m.to || "").toLowerCase() === String(c.email || "").toLowerCase());
+    if (bounced && !only) { email = false; errors.push("המייל של הלקוח חזר (bounce) מהכתובת הזו: לא שולחים עד שהכתובת תתוקן"); }
+    const off = ctx.off || {};
+    if ((off.email || off.email_r2) && email) { email = false; errors.push("📧 סבב 2 כבוי במתג הראשי"); }
+    const first = log.find(m => m.stage === 1 && m.due), prev = log.find(m => m.stage === stage && m.due);
+    const due = prev ? prev.due : stage === 1 || !first ? fmt(new Date(+now + R2.dueDays * DAY)) : first.due;
+    const msg = T.render(c, tpl, { due, hasEmail: true, now });
+    return { ok: errors.length === 0, errors, warnings, stage, round: 2, tpl, due, channels: { email, sms: false },
+             to: { email: email ? c.email : null, sms: null }, msg, statusAfter: R2.status[stage], only, alone: "email", emailOnly: true, flow: "r2", flowStatus: st };
+  }
+  function trackR2(c, allLog, now) {
+    const { log, r1s4, st, r1st } = r2Parts(c, allLog);
+    const ok = log.filter(okSent), at = s => { const m = ok.find(x => x.stage === s); return m ? new Date(m.at) : null; };
+    const stage = Math.max(0, ...ok.map(m => m.stage));
+    const closed = st === "סגור" || isPaid(c) || String(c.status).startsWith("שולם") || STOP.includes(r1st);
+    const waiting = st === DONE || st === HOLD, talking = st === "בתהליך";
+    const bounced = log.concat(allLog.filter(m => m.phone === c.phone && m.channel === "email")).some(m => m.status === "bounced" && String(m.to || "").toLowerCase() === String(c.email || "").toLowerCase());
+    let next = null, due = null;
+    if (r1s4 && !closed && !waiting && !talking && !bounced && validEmail(c.email) && stage < 4) {
+      next = stage + 1; const s1 = at(1);
+      due = next === 1 ? new Date(+r1s4 + R2.after * DAY) : s1 ? new Date(+s1 + R2.at[next] * DAY) : null;
+    }
+    const last = log[log.length - 1] || null;
+    const sendAt = due ? nextWindow(due > now ? due : now) : null;
+    return { stage, next, due, dueNow: !!due && due <= now, auto: !!next, sendAt, sendAtText: sendAt ? when(sendAt) : null, manualDue: false,
+      blocked: next && R2.tpl[next] === 3 && !c.letter_path ? "מכתב בהכנה" : null, lastAt: last ? new Date(last.at) : null,
+      email: last ? last.status : null, sms: null, failed: log.some(m => m.status === "failed" || m.status === "bounced"),
+      closed, waiting, talking, status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
+  }
+
   // the scheduler: which automatic stages (2-4) go out right now. Same rules as a manual send (plan), plus the window.
   function autoPick(cases, allLog, now, opt) {
     now = now || new Date(); opt = opt || {};
@@ -238,5 +322,5 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
