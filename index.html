@@ -2037,7 +2037,7 @@ function inbox(){
       : rep ? `${rep[2] ? `<img class="shot" src="${rep[2]}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${rep[2]}"><button class="btn sm" data-img="${rep[2]}">העתק תמונה</button>` : ""}<pre>${esc(rep[1])}</pre>
           <div class="btns" style="margin:0">
             ${top.replied_at ? `<span class="chip ok">✉️ נשלחה תשובה${top.replied_by ? " · " + esc(top.replied_by) : ""} · ${when(top.replied_at)}</span>`
-              : WAM ? `<a class="btn send" href="${wa(c.phone, rep[1])}" target="_blank" rel="noopener" data-waopen>📲 פתח בוואטסאפ עם התשובה</a><button class="btn p" data-wadone="${top.id}" data-kind="${esc(top.kind)}">✓ שלחתי</button>`
+              : WAM ? `<a class="btn send" href="${wa(c.phone, rep[1])}" data-waopen>📲 פתח בוואטסאפ עם התשובה</a><button class="btn p" data-wadone="${top.id}" data-kind="${esc(top.kind)}">✓ שלחתי</button>`
               : WA ? (Date.now() - new Date(g.last.at) > 864e5 ? `<span class="chip">⏱ עברו 24 שעות מההודעה האחרונה של הלקוח: Meta לא מאפשרים תשובה חופשית</span>`
                 : SW.wa ? `<button class="btn send" data-send="${top.id}">💬 שלח תשובה בוואטסאפ</button>` : `<span class="chip">💬 הוואטסאפ כבוי במתג — לא ניתן לשלוח מכאן</span>`)
               : SW.email ? `<button class="btn send" data-send="${top.id}">✉️ שלח תשובה במייל</button>`
@@ -2162,7 +2162,9 @@ async function replySendDrawer(replyId, kind, phone, flow){
   REPLIES.forEach(x => { if (x.phone === phone && !x.handled_at) { x.handled_at = now; x.handled_by = ($("#who")?.textContent || ""); } });   // one reply clears the whole customer
   toast("✉️ התשובה נשלחה ללקוח, באותה שיחה"); inboxCount(); openEmail(phone, flow); load(true);
 }
-const wa = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+// opens the WhatsApp APP straight away (owner, 06.12.2026: no WhatsApp Web). whatsapp:// is the app's own link: on the PC it opens
+// WhatsApp Desktop (the browser asks once "Open WhatsApp?" -> tick "always allow"), on a phone the WhatsApp app.
+const wa = (phone, text) => `whatsapp://send?phone=${phone}&text=${encodeURIComponent(text)}`;
 // display only: which ready message matches the next step (same rule that opens it in the list of messages)
 const stepOf = (c, todo) => !todo ? -1 : c.status === "חדש" ? 0 : todo.includes("אחרונה") ? 3 : todo.includes("מכתב") ? 2 : todo.includes("תזכורת") ? 1 : -1;
 const replyOf = (replies, todo) => !todo ? -1 : todo.includes("צילום") ? replies.findIndex(r => r[0].includes("כבר שילמתי")) : todo.includes("הקישור") ? 0 : -1;
@@ -2205,7 +2207,7 @@ function openCase(phone, keepScroll){
   const { steps, replies } = msgs(c), todo = next(c), si = stepOf(c, todo), ri = si < 0 ? replyOf(replies, todo) : -1;
   const letterBtn = (b, st) => c.letter_path ? `<button class="btn wa" data-pdf="${esc(b)}" data-pst="${st}">📤 שלח PDF ללקוח</button> <a class="btn letter" target="_blank">טוען מכתב…</a>
       <div class="hint">"שלח PDF" פותח שיתוף עם הקובץ והטקסט (לבחור וואטסאפ). אם השיתוף לא זמין: הקובץ יורד והטקסט מועתק, לגרור את הקובץ לצ'אט ולהדביק.</div>` : `<span class="chip">מכתב בהכנה</span>`;
-  const sendBtns = (b, st, letter, big) => `<a class="btn wa ${big ? "big" : ""}" href="${wa(phone, b)}" target="_blank" data-after="${st}">פתח בוואטסאפ</a> <button class="btn ${big ? "big" : ""}" data-copy="${esc(b)}">העתק</button> ${letter ? letterBtn(b, st) : ""}`;
+  const sendBtns = (b, st, letter, big) => `<a class="btn wa ${big ? "big" : ""}" href="${wa(phone, b)}" data-after="${st}">פתח בוואטסאפ</a> <button class="btn ${big ? "big" : ""}" data-copy="${esc(b)}">העתק</button> ${letter ? letterBtn(b, st) : ""}`;
   const hit = si >= 0 ? { b: steps[si][2], st: steps[si][1], letter: si === 2, t: steps[si][0] } : ri >= 0 ? { b: replies[ri][1], st: "בתהליך", t: replies[ri][0] } : null;
   const nIdx = LIST.indexOf(phone), nxt = LIST.slice(nIdx + 1).concat(LIST.slice(0, Math.max(nIdx, 0))).find(p => p !== phone && (VIEW !== "queue" || next(CASES.find(x => x.phone === p) || {})));
   const cur = STATUSES.indexOf(c.status), tabs = [["msgs", "הודעות לפי הסדר", steps.length], ["replies", "תשובות לטענות", replies.length], ["orders", "הזמנות ומשלוחים", (c.orders || []).length], ["hist", "היסטוריה", ""]];
@@ -2474,7 +2476,7 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
       </div>
       <div>
         ${WAM ? `<div class="wast"><ol><li><b>📲 פתח בוואטסאפ</b>: נפתח הצ'אט עם הלקוח והנוסח כבר כתוב.</li>${m.wa.letter ? `<li><b>📄 הורד את המכתב</b> וצרפו אותו לצ'אט (📎 בוואטסאפ).</li>` : ""}<li>בוואטסאפ: <b>שולחים</b> (בלי לשנות את הנוסח).</li><li>חוזרים לכאן ולוחצים <b>✓ שלחתי</b>: השלב נרשם, הסטטוס זז, והעמלה נרשמת לך.</li></ol>
-          ${pl.ok ? `<a class="btn send big" id="swa" href="${wa(pl.to.wa, m.wa.manual)}" target="_blank" rel="noopener">📲 פתח בוואטסאפ</a>` : ""}
+          ${pl.ok ? `<a class="btn send big" id="swa" href="${wa(pl.to.wa, m.wa.manual)}">📲 פתח בוואטסאפ</a>` : ""}
           ${pl.ok && m.wa.letter && c.letter_path ? ` <button class="btn big" id="spdf">📄 הורד את המכתב</button>` : ""}
           <div class="mute" style="margin-top:8px">היום נרשמו ${MSGS.filter(x => x.channel === "wa" && x.status !== "failed" && jday(x.at) === jday(Date.now())).length} מתוך ${CMS_SEND.WA_DAY_CAP} הודעות וואטסאפ (מכסה יומית).</div>
           <div class="mute" style="margin-top:8px">צריך להיות מחובר במחשב לוואטסאפ העסקי (WhatsApp Desktop או web.whatsapp.com).</div></div>`
