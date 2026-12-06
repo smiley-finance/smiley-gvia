@@ -71,20 +71,32 @@ export async function loadCase(sb: SupabaseClient, phone: string): Promise<Case 
     sb.from("cms_cases").select("*").eq("phone", phone).maybeSingle()]);
   return c ? merge(c, e) : null;
 }
+// PAGING (06.12.2026): the Supabase API hands back at most 1000 rows per request (max_rows). The send log passed 1000
+// rows on 29.11, so the timer saw only the oldest 1000 messages: customers whose phase 1 was sent later looked like
+// "phase 1 not sent" and phase 2 never went out. Every full read now walks the table page by page, ordered by a unique key.
+// deno-lint-ignore no-explicit-any
+export async function allRows(mk: () => any): Promise<Case[]> {
+  const out: Case[] = [];
+  for (;;) {
+    const { data, error } = await mk().range(out.length, out.length + 999);
+    if (error) throw error;
+    if (!data || !data.length) return out;          // stop on an empty page (also right if max_rows is set below 1000)
+    out.push(...data);
+  }
+}
 export async function loadOpenCases(sb: SupabaseClient): Promise<Case[]> {
-  const [{ data: cs, error }, { data: es }] = await Promise.all([
-    sb.from("coll_cases").select("*").eq("removed", false),
-    sb.from("cms_cases").select("*")]);
-  if (error) throw error;
-  const E = new Map((es || []).map((r: Case) => [r.phone, r]));
-  return (cs || []).map((c: Case) => merge(c, E.get(c.phone)));
+  const [cs, es] = await Promise.all([
+    allRows(() => sb.from("coll_cases").select("*").eq("removed", false).order("phone")),
+    allRows(() => sb.from("cms_cases").select("*").order("phone"))]);
+  const E = new Map(es.map((r: Case) => [r.phone, r]));
+  return cs.map((c: Case) => merge(c, E.get(c.phone)));
 }
 export async function loadLog(sb: SupabaseClient, phone?: string): Promise<Case[]> {
-  let q = sb.from("cms_messages").select("id,phone,stage,channel,status,due,at,to,round");
-  if (phone) q = q.eq("phone", phone);
-  const { data, error } = await q;
-  if (error) throw error;
-  return data || [];
+  return allRows(() => {
+    let q = sb.from("cms_messages").select("id,phone,stage,channel,status,due,at,to,round");
+    if (phone) q = q.eq("phone", phone);
+    return q.order("id");
+  });
 }
 
 // ---------- send one stage to one customer: the same steps the mock plays (fake-sb.js cmsSend) ----------
