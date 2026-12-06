@@ -1935,7 +1935,7 @@ function stopBox(c){
 }
 function stopBack(c, f){                                          // the status the flow had before it was put on hold
   const ev = CEV.filter(e => e.phone === c.phone && evIn(e, f)).sort((a, b) => b.at.localeCompare(a.at));
-  const i = ev.findIndex(e => e.status === HOLD), prev = ev.slice(i + 1).find(e => e.status !== HOLD);
+  const i = ev.findIndex(e => e.status === HOLD), prev = ev.slice(i + 1).find(e => e.status && e.status !== HOLD);
   if (prev && !MSTOP_DEAD(prev.status)) return prev.status;
   return MSGS.some(m => m.phone === c.phone && m.channel === f && m.status !== "failed") ? "נשלחה הודעה" : "חדש";
 }
@@ -2343,6 +2343,28 @@ const flowSt = (c, f) => f === "sms" ? CMS_SEND.smsStatus(c, MSGS) : f === "wa" 
 const STRPC = f => f === "sms" ? "cms_set_sms_status" : f === "wa" ? "cms_set_wa_status" : "cms_set_status";   // each flow's own status   // a flow's current status
 const evIn = (e, f) => (e.flow || "email") === f || (!e.flow && f === "sms" && /SMS/.test(e.note || ""));   // old shared rows that mention SMS show on both
 const echip = st => `<span class="chip st" style="--sc:${COLC[st || "חדש"] || "#6b7085"}">${esc(st || "חדש")}</span>`;
+const noteTxt = n => String(n || "").replace(/\s#[a-z_]+$/, "");   // the "#kind" tag of a ready-reply mark is for the code only
+// 💬 which ready WhatsApp replies were already used with this customer: the latest mark per kind (cms_events, flow wa, no status)
+function usedReplies(phone){
+  const U = {};
+  CEV.filter(e => e.phone === phone && e.flow === "wa" && !e.status && /#[a-z_]+$/.test(String(e.note || "")))
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .forEach(e => { const k = String(e.note).match(/#([a-z_]+)$/)[1]; U[k] = String(e.note).startsWith("↩") ? null : { at: e.at, by: e.by_email || "" }; });
+  return U;
+}
+// 💬 the ready WhatsApp replies inside the customer panel (owner, 06.12.2026): open in WhatsApp / copy, and mark ✓ what was sent
+function waKit(c){
+  const U = usedReplies(c.phone), link = c.short_link || c.payment_link, L = CMS_REPLIES.list(c, "wa");
+  const n = L.filter(([t]) => { const k = Object.keys(RK).find(x => RK[x][1] && t.startsWith(RK[x][1])); return k && U[k]; }).length;
+  return `<h3>תשובות מוכנות לוואטסאפ <span class="mute" style="font-weight:normal">· ${n} מתוך ${L.length} כבר נשלחו ללקוח הזה</span></h3>
+    <div class="hint">"📲 פתח בוואטסאפ" פותח את הצ'אט עם התשובה. שולחים, ולוחצים "✓ סמן שנשלחה". הסימון נשמר ללקוח הזה ונראה לכל מי שעובד על התיק. לא משנה סטטוס או טיימר.</div>
+    ${link ? `<div class="btns" style="margin:6px 0 10px"><button class="btn sm" data-copy="${esc(link)}">🔗 העתק קישור תשלום</button></div>` : ""}
+    ${L.map(([t, b, img]) => { const k = Object.keys(RK).find(x => RK[x][1] && t.startsWith(RK[x][1])), u = k && U[k];
+      return `<details class="msg${u ? " used" : ""}"><summary>${u ? "✓ " : ""}${esc(t)}${u ? ` <span class="chip ok">נשלחה ${hm(u.at)}${u.by ? " · " + esc(u.by.split("@")[0]) : ""}</span>` : ""}</summary>
+        ${img ? `<img class="shot" src="${img}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${img}"><button class="btn sm" data-img="${img}">העתק תמונה</button>` : ""}<pre>${esc(b)}</pre>
+        <div class="btns" style="margin:0"><a class="btn sm send" href="${wa(c.phone, b)}">📲 פתח בוואטסאפ</a><button class="btn sm" data-copy="${esc(b)}">📋 העתק</button>
+        ${k ? `<button class="btn sm ${u ? "" : "p"}" data-used="${k}" data-on="${u ? 0 : 1}" data-title="${esc(t)}">${u ? "↩ בטל סימון" : "✓ סמן שנשלחה"}</button>` : ""}</div></details>`; }).join("")}`;
+}
 const hm = iso => new Date(iso).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function openEmail(phone, flow){
   const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
@@ -2391,6 +2413,7 @@ function openEmail(phone, flow){
             : t.next === s ? (s === 1 ? "ממתין לשליחה ידנית" : t.blocked ? "⏱ " + t.blocked : "⏱ אוטומטי · " + t.sendAtText) : s > 1 ? "⏱ אוטומטי" : "עוד לא"}</div></div>
           ${g ? RSB(phone, s, F) : ""}<button class="btn sm" data-es="${s}">${g ? "תצוגה" : "תצוגה ושליחה"}</button></div>`; }).join("")}</div>
       ${r2Box}
+      ${F === "wa" ? waKit(c) : ""}
       ${isE ? `<h3>תשובות מוכנות למייל</h3>
       ${(() => {
         const tgt = REPLIES.filter(r => r.phone === c.phone && !r.replied_at && r.msg_id && r.from_email).sort((a, b) => b.at.localeCompare(a.at))[0];   // latest incoming email to thread into
@@ -2407,7 +2430,7 @@ function openEmail(phone, flow){
         <span class="mute">${hm(m.at)} · ${esc(m.channel === "sms" ? local(m.to) : m.to)}</span>
         <span class="chip ${MST[m.status][1]} st">${MST[m.status][0]}</span>${WHY(m) ? `<div class="er" style="width:100%" title="${esc(m.error || "")}">${esc(WHY(m))}</div>` : ""}</div>`).join("") || `<p class="mute">עוד לא נשלחו ${isE ? "מיילים" : "SMS"} לתיק הזה.</p>`}</div>
       <h3>היסטוריית ${FNM[F]}</h3>
-      ${ev.map(e => `<div class="ev"><b>${esc(e.status)}</b> · ${new Date(e.at).toLocaleString("he-IL")}${e.note ? "\n" + esc(e.note) : ""}</div>`).join("") || `<p class="mute">אין עדיין.</p>`}
+      ${ev.map(e => `<div class="ev">${e.status ? `<b>${esc(e.status)}</b> · ` : ""}${new Date(e.at).toLocaleString("he-IL")}${e.note ? "\n" + esc(noteTxt(e.note)) : ""}</div>`).join("") || `<p class="mute">אין עדיין.</p>`}
       <h3>הזמנות ומשלוחים</h3>
       ${(c.orders || []).map(o => `<div class="order"><b>${esc(o.order)}</b> · ${esc(o.order_date)} · ${esc(o.amount)}<br><span class="mute">${esc(o.products)}</span>
         ${o.shipments.map(s => `<br>${esc(s.carrier)} ${esc(s.tracking)} · <b>${esc(s.status)}</b>${s.date ? " · " + esc(s.date) : ""}`).join("")}</div>`).join("")}
@@ -2418,6 +2441,14 @@ function openEmail(phone, flow){
   $("#epb").querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast("הועתק"); });
   $("#epb").querySelectorAll("[data-img]").forEach(b => b.onclick = () => copyImg(b.dataset.img));
   $("#epb").querySelectorAll("[data-fl]").forEach(b => b.onclick = () => openEmail(phone, b.dataset.fl));
+  $("#epb").querySelectorAll("[data-used]").forEach(b => b.onclick = async () => {        // 💬 mark a ready reply as sent / take it back
+    const on = b.dataset.on === "1", open = [...$("#epb").querySelectorAll("details.msg[open] summary")].map(s => s.textContent);
+    b.disabled = true;
+    const { data, error } = await SB.functions.invoke("cms-reply-send", { body: { mark_used: { phone, kind: b.dataset.used, on, title: b.dataset.title } } });
+    if (error || !data || !data.ok) { b.disabled = false; return toast("לא נשמר: " + ((data && data.error) || (error && error.message) || "שגיאה")); }
+    CEV.push(data.event); toast(on ? "✓ סומן: התשובה נשלחה ללקוח" : "↩ הסימון בוטל");
+    const sc = $("#epb").scrollTop; openEmail(phone, "wa"); $("#epb").scrollTop = sc;
+  });
   $("#epb").querySelectorAll("[data-es]").forEach(b => b.onclick = () => openSend(phone, Number(b.dataset.es), undefined, F));
   $("#epb").querySelectorAll("[data-dsend]").forEach(b => b.onclick = () => {                 // send a ready reply from the drawer, in-thread; two clicks
     if (!b.classList.contains("sure")) { b.dataset.t = b.textContent; b.classList.add("sure"); b.textContent = "⚠️ ללחוץ שוב לשליחה ללקוח";
@@ -2936,7 +2967,7 @@ function timeline(c){
     ...Object.values(MSGS.filter(m => m.phone === c.phone).reduce((g, m) => { const k = m.stage + "|" + m.at.slice(0, 16); (g[k] = g[k] || []).push(m); return g; }, {}))
       .map(g => ({ at: g[0].at, f: g.length === 1 && g[0].channel === "sms" ? "sms" : "em", tag: g.length > 1 ? "📧📱 מייל + SMS" : g[0].channel === "sms" ? "📱 SMS" : "📧 מייל", what: `שלב ${g[0].stage} · ${CMS_T.NAMES[g[0].stage]}`,
         note: g.map(m => `${m.channel === "email" ? "מייל" : "SMS"}: ${MST[m.status][0]}${WHY(m) ? " (" + WHY(m) + ")" : ""}`).join(" · "), bad: g.some(m => msgBad(m, g)) })),
-    ...CEV.filter(e => e.phone === c.phone && !/^(⏱ נשלח אוטומטית · )?(📧💬|📧|💬) שלב/.test(String(e.note || ""))).map(e => ({ at: e.at, f: e.flow === "sms" ? "sms" : "em", tag: e.flow === "sms" ? "📱 SMS" : e.flow === "email" ? "📧 מייל" : "📧📱 מייל + SMS", what: "סטטוס: " + e.status, note: e.note, bad: String(e.note || "").includes("⚠") })),
+    ...CEV.filter(e => e.phone === c.phone && !/^(⏱ נשלח אוטומטית · )?(📧💬|📧|💬) שלב/.test(String(e.note || ""))).map(e => ({ at: e.at, f: e.flow === "sms" ? "sms" : "em", tag: e.flow === "sms" ? "📱 SMS" : e.flow === "email" ? "📧 מייל" : "📧📱 מייל + SMS", what: e.status ? "סטטוס: " + e.status : "💬 תשובה מוכנה", note: noteTxt(e.note), bad: String(e.note || "").includes("⚠") })),
     ...PAYS.filter(p => p.phone === c.phone && p.amount > 0).map(p => ({ at: p.paid_at, f: "pay", tag: "💰 תשלום", what: `שולם ${ils(p.amount)}`, note: "אומת ב-Stripe" })),
   ].filter(x => !CF.hf || x.f === CF.hf || x.f === "pay").sort((a, b) => b.at.localeCompare(a.at));
   return `<div class="tlh"><b>היסטוריית הודעות</b>
