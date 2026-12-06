@@ -207,12 +207,24 @@
     3: "Smiley: נשלח אליך מכתב התראה רשמי בנוגע לחוב בסך {{1}}. להסדרה עד {{2}}:\n{{3}}\n\nתודה, Smiley",
     4: "Smiley: נותרו {{1}} להסדרת החוב בסך {{2}}. אחרי {{3}} לא תישלח פנייה נוספת:\n{{4}}\n\nתודה, Smiley",
   };
+  // 💬 the texts sent by hand from the business WhatsApp (manual mode). Approved by the owner 06.12.2026 (side-by-side
+  // review): say who we are and which order, explain the debt, invite a reply here, letter attached at stage 3,
+  // no "no further contact" line at stage 4. Same amounts, dates and links as Yair's SMS texts.
+  function waText(c, stage, ctx) {
+    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
+    return {
+      1: `שלום ${n}, כאן מחלקת הכספים של Smiley (try-smiley.com).\nהתשלום על ${o} בוטל דרך חברת האשראי, ונשאר חוב פתוח של ${c.total} על משלוחים שכבר סופקו.\nאפשר לשלם בקישור האישי עד ${d}:\n${L}\nיש שאלה, או שכבר שילמת? אפשר לענות כאן ונבדוק.`,
+      2: `שלום ${n}, תזכורת מ-Smiley: החוב של ${c.total} על ${o} עדיין פתוח.\nלתשלום עד ${d}:\n${L}\nאם משהו לא ברור, אפשר לענות כאן.`,
+      3: `שלום ${n}, החוב של ${c.total} על ${o} לא הוסדר, ולכן נשלח אליך מכתב התראה רשמי. המכתב מצורף כאן.\nאפשר להסדיר עד ${d}:\n${L}\nלשאלות אפשר לענות כאן.`,
+      4: `שלום ${n}, נותרו ${left} להסדרת החוב של ${c.total} (${o}).\nהתשלום בקישור עד ${d}:\n${L}\nצריך עזרה? אפשר לענות כאן.`,
+    }[stage];
+  }
   function wa(c, stage, ctx) {
     const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
-    // manual = Yair's SMS text exactly as he wrote it (the "תודה, Smiley" ending is only there because Meta needs it)
-    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: text.replace(/\n\nתודה, Smiley$/, "") };
+    // manual = the approved WhatsApp text above (what the clicker sends by hand); text = the Meta template (API mode, unused now)
+    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: waText(c, stage, ctx), letter: stage === 3 };
   }
 
   function render(c, stage, ctx) {

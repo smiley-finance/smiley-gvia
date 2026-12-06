@@ -218,12 +218,24 @@
     3: "Smiley: נשלח אליך מכתב התראה רשמי בנוגע לחוב בסך {{1}}. להסדרה עד {{2}}:\n{{3}}\n\nתודה, Smiley",
     4: "Smiley: נותרו {{1}} להסדרת החוב בסך {{2}}. אחרי {{3}} לא תישלח פנייה נוספת:\n{{4}}\n\nתודה, Smiley",
   };
+  // 💬 the texts sent by hand from the business WhatsApp (manual mode). Approved by the owner 06.12.2026 (side-by-side
+  // review): say who we are and which order, explain the debt, invite a reply here, letter attached at stage 3,
+  // no "no further contact" line at stage 4. Same amounts, dates and links as Yair's SMS texts.
+  function waText(c, stage, ctx) {
+    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
+    return {
+      1: `שלום ${n}, כאן מחלקת הכספים של Smiley (try-smiley.com).\nהתשלום על ${o} בוטל דרך חברת האשראי, ונשאר חוב פתוח של ${c.total} על משלוחים שכבר סופקו.\nאפשר לשלם בקישור האישי עד ${d}:\n${L}\nיש שאלה, או שכבר שילמת? אפשר לענות כאן ונבדוק.`,
+      2: `שלום ${n}, תזכורת מ-Smiley: החוב של ${c.total} על ${o} עדיין פתוח.\nלתשלום עד ${d}:\n${L}\nאם משהו לא ברור, אפשר לענות כאן.`,
+      3: `שלום ${n}, החוב של ${c.total} על ${o} לא הוסדר, ולכן נשלח אליך מכתב התראה רשמי. המכתב מצורף כאן.\nאפשר להסדיר עד ${d}:\n${L}\nלשאלות אפשר לענות כאן.`,
+      4: `שלום ${n}, נותרו ${left} להסדרת החוב של ${c.total} (${o}).\nהתשלום בקישור עד ${d}:\n${L}\nצריך עזרה? אפשר לענות כאן.`,
+    }[stage];
+  }
   function wa(c, stage, ctx) {
     const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
-    // manual = Yair's SMS text exactly as he wrote it (the "תודה, Smiley" ending is only there because Meta needs it)
-    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: text.replace(/\n\nתודה, Smiley$/, "") };
+    // manual = the approved WhatsApp text above (what the clicker sends by hand); text = the Meta template (API mode, unused now)
+    return { template: WA_TEMPLATES[stage], lang: "he", params, text, manual: waText(c, stage, ctx), letter: stage === 3 };
   }
 
   function render(c, stage, ctx) {
@@ -447,6 +459,7 @@
   // opens the chat in WhatsApp with Yair's text, the clicker sends it from the business phone and clicks "sent".
   // Nothing is ever sent by the server, so the timer never picks WhatsApp. Set to false once Meta (Cloud API) is connected.
   const WA_MANUAL = true;
+  const WA_DAY_CAP = 40;          // 💬 most WhatsApp stages logged per day (all clickers together): a calm, human pace for one number
   function track(c, allLog, now, flow) {
     now = now || new Date();
     if (flow === "r2") return trackR2(c, allLog, now);
@@ -587,6 +600,9 @@
     } else {
       if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח בוואטסאפ ללקוח הזה`);
       if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעת וואטסאפ היום. שלב אחד ביום לכל היותר");
+      // one channel a day per customer (owner, 06.12.2026): no WhatsApp on a day they already got an email or SMS
+      const other = (ctx.log || []).filter(m => m.phone === c.phone && m.channel !== "wa" && m.status !== "failed" && m.status !== "bounced" && ilDay(m.at) === il(now).day);
+      if (other.length) errors.push(`הלקוח כבר קיבל היום ${other.some(m => m.channel === "email") ? "מייל" : "SMS"}. וואטסאפ רק ביום אחר (ערוץ אחד ביום)`);
       if (stage > 1 && !sent(stage - 1) && !(stage === 4 && st === "נשלח מכתב התראה")) errors.push(`קודם לשלוח את שלב ${stage - 1} בוואטסאפ`);
     }
     if (stage === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
@@ -614,7 +630,7 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { WA_MANUAL, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <!-- CMS: ready email replies, copied from supabase/functions/_shared/replies.js by supabase/sync_index.py. Do not edit here. -->
@@ -653,20 +669,27 @@
   };
 
   // build the one ready reply for a kind -> { title, body, image } | null (null = no ready reply for this kind/case)
-  function build(c, kind) {
+  // 💬 WhatsApp versions (owner, 06.12.2026): the same replies without the email-only wording
+  const WA_FIX = [
+    ["עם התשלום יישלח אישור למייל, והתיק ייסגר.", "אחרי התשלום יתקבל אישור, והתיק ייסגר."],
+    ["יש להשיב למייל זה ולצרף צילום של אישור התשלום.", "אפשר לשלוח כאן צילום של אישור התשלום ונבדוק."],
+  ];
+  function build(c, kind, ch) {
     const e = BY_KIND[kind];
     if (!e) return null;                              // call / other / unknown: no ready reply
     if (e.subOnly && c.kind !== "sub") return null;   // the "לא ידעתי שזה מנוי" reply only fits a subscription case
-    return { title: e.title, body: greet(c, e.body(c)), image: e.img || null };
+    let body = greet(c, e.body(c));
+    if (ch === "wa") WA_FIX.forEach(([a, b]) => { body = body.replace(a, b); });
+    return { title: e.title, body, image: e.img || null };
   }
   const hasReply = (c, kind) => !!build(c, kind);
 
   // the full list the dashboard shows (same order as before: pay, who, notrecv, [sub], paid, legal)
-  function list(c) {
+  function list(c, ch) {
     const order = ["pay", "who", "notrecv", "paid", "legal", "retsub"];
-    const out = order.map(k => build(c, k)).filter(Boolean).map(r => [r.title, r.body, r.image]);
-    const sub = build(c, "sub");
-    if (sub) out.splice(2, 0, [sub.title + " (לצרף את התמונה למייל)", sub.body, sub.image]);
+    const out = order.map(k => build(c, k, ch)).filter(Boolean).map(r => [r.title, r.body, r.image]);
+    const sub = build(c, "sub", ch);
+    if (sub) out.splice(2, 0, [sub.title + (ch === "wa" ? " (לצרף את התמונה בצ'אט)" : " (לצרף את התמונה למייל)"), sub.body, sub.image]);
     return out;
   }
 
@@ -2001,7 +2024,7 @@ function inbox(){
   const detail = g => { if (!g) return `<div class="card empty ibe"><div class="big">👈</div>לבחור לקוח מהרשימה כדי לראות מה כתב ומה לענות.</div>`;
     const c = g.c, top = g.op[0] || g.last, k = RK[top.kind] || RK.other;
     const pi = c ? payInfo(c) : { net: 0, last: null };   // money picture: did this customer actually pay anything?
-    const rep = c && k[1] ? emailReplies(c).find(x => x[0].startsWith(k[1])) : null;
+    const rep = c && k[1] ? (WA ? CMS_REPLIES.list(c, "wa") : emailReplies(c)).find(x => x[0].startsWith(k[1])) : null;
     const sug = !c ? `<div class="mute">לא שויך ללקוח בוודאות (כתובת לא מוכרת או כמה לקוחות). לפתוח ב-Gmail ולבדוק ידנית.</div>`
       : rep ? `${rep[2] ? `<img class="shot" src="${rep[2]}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${rep[2]}"><button class="btn sm" data-img="${rep[2]}">העתק תמונה</button>` : ""}<pre>${esc(rep[1])}</pre>
           <div class="btns" style="margin:0">
@@ -2442,8 +2465,10 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
         ${pl.to.sms ? `<h4>💬 SMS · ${m.smsInfo.len} תווים · ${m.smsInfo.parts} ${m.smsInfo.parts === 1 ? "הודעה" : "חלקים"}</h4><div class="bub">${esc(m.sms)}</div>` : ""}
       </div>
       <div>
-        ${WAM ? `<div class="wast"><ol><li><b>📲 פתח בוואטסאפ</b>: נפתח הצ'אט עם הלקוח והנוסח כבר כתוב.</li><li>בוואטסאפ: <b>שולחים</b> (בלי לשנות את הנוסח).</li><li>חוזרים לכאן ולוחצים <b>✓ שלחתי</b>: השלב נרשם, הסטטוס זז, והעמלה נרשמת לך.</li></ol>
+        ${WAM ? `<div class="wast"><ol><li><b>📲 פתח בוואטסאפ</b>: נפתח הצ'אט עם הלקוח והנוסח כבר כתוב.</li>${m.wa.letter ? `<li><b>📄 הורד את המכתב</b> וצרפו אותו לצ'אט (📎 בוואטסאפ).</li>` : ""}<li>בוואטסאפ: <b>שולחים</b> (בלי לשנות את הנוסח).</li><li>חוזרים לכאן ולוחצים <b>✓ שלחתי</b>: השלב נרשם, הסטטוס זז, והעמלה נרשמת לך.</li></ol>
           ${pl.ok ? `<a class="btn send big" id="swa" href="${wa(pl.to.wa, m.wa.manual)}" target="_blank" rel="noopener">📲 פתח בוואטסאפ</a>` : ""}
+          ${pl.ok && m.wa.letter && c.letter_path ? ` <button class="btn big" id="spdf">📄 הורד את המכתב</button>` : ""}
+          <div class="mute" style="margin-top:8px">היום נרשמו ${MSGS.filter(x => x.channel === "wa" && x.status !== "failed" && jday(x.at) === jday(Date.now())).length} מתוך ${CMS_SEND.WA_DAY_CAP} הודעות וואטסאפ (מכסה יומית).</div>
           <div class="mute" style="margin-top:8px">צריך להיות מחובר במחשב לוואטסאפ העסקי (WhatsApp Desktop או web.whatsapp.com).</div></div>`
           : F === "wa" ? `<div class="empty">💬 וואטסאפ דרך Meta (Cloud API): הנוסח של יאיר כתבנית מאושרת.<br>המייל וה-SMS נשלחים בנפרד, מהטאבים שלהם.</div>`
           : pl.to.email ? `<div class="mh"><div class="mute">מאת: Smiley · מחלקת הכספים</div><div class="s">${esc(m.subject)}</div><div class="mute">${esc(m.pre)}</div>
@@ -2462,6 +2487,11 @@ async function openSend(phone, stage, only, flow){   // flow = "email" | "sms": 
   if ($("#sif")) $("#sif").srcdoc = m.html;
   $("#sm").classList.remove("hide");
   let close = () => $("#sm").classList.add("hide");
+  if ($("#spdf")) $("#spdf").onclick = async () => {
+    const b = $("#spdf"); b.disabled = true; b.textContent = "מוריד…";
+    try { const f = await pdfFile(c), u = URL.createObjectURL(f), a = document.createElement("a"); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 6e4); b.textContent = "✓ המכתב ירד · לצרף לצ'אט"; }
+    catch (e) { b.disabled = false; b.textContent = "📄 הורד את המכתב"; toast("המכתב לא ירד, לנסות שוב"); }
+  };
   if (WAM && $("#swa")) $("#swa").onclick = () => { $("#swa").classList.remove("send"); $("#sgo").classList.add("pulse"); };
   if ($("#sskip")) $("#sskip").onclick = () => { WAQSKIP.add(phone); waQueue(); };
   if (WAM) { const x = close; close = () => { WAQ = false; x(); }; }
@@ -2483,10 +2513,15 @@ let WAQ = false, WAQDONE = 0; const WAQSKIP = new Set();
 function waQueue(start){
   if (start) { WAQ = true; WAQDONE = 0; WAQSKIP.clear(); }
   const now = new Date();
-  const nx = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, MSGS, now, "wa") }))
+  const doneToday = MSGS.filter(m => m.channel === "wa" && m.status !== "failed" && jday(m.at) === jday(Date.now())).length;
+  if (doneToday >= CMS_SEND.WA_DAY_CAP) { WAQ = false; $("#sm").classList.add("hide"); return toast(`⏸ הגענו למכסה היומית (${CMS_SEND.WA_DAY_CAP}). ממשיכים מחר`); }
+  const cand = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, MSGS, now, "wa") }))
     .filter(x => x.t.manualDue && !x.t.closed && !x.t.waiting && !x.t.blocked && !WAQSKIP.has(x.c.phone))
-    .sort((a, b) => (a.t.due || 0) - (b.t.due || 0))[0];
-  if (!nx) { WAQ = false; $("#sm").classList.add("hide"); return toast(`✓ הסבב הסתיים · ${WAQDONE} נרשמו`); }
+    .sort((a, b) => (a.t.due || 0) - (b.t.due || 0));
+  const plans = cand.map(x => ({ x, p: CMS_SEND.plan(x.c, x.t.next, { log: MSGS, now, flow: "wa", ignoreQuiet: TESTQ() }) }));
+  const nx = (plans.find(y => y.p.ok) || {}).x;                   // skips customers who got an email/SMS today, are outside the hours, etc.
+  if (!nx) { WAQ = false; $("#sm").classList.add("hide");
+    return toast(cand.length && !WAQDONE ? `אין למי לשלוח עכשיו: ${plans[0].p.errors[0]}` : `✓ הסבב הסתיים · ${WAQDONE} נרשמו`); }
   WAQ = true; openSend(nx.c.phone, nx.t.next, undefined, "wa");
 }
 

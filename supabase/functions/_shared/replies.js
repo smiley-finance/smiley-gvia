@@ -32,20 +32,27 @@
   };
 
   // build the one ready reply for a kind -> { title, body, image } | null (null = no ready reply for this kind/case)
-  function build(c, kind) {
+  // 💬 WhatsApp versions (owner, 06.12.2026): the same replies without the email-only wording
+  const WA_FIX = [
+    ["עם התשלום יישלח אישור למייל, והתיק ייסגר.", "אחרי התשלום יתקבל אישור, והתיק ייסגר."],
+    ["יש להשיב למייל זה ולצרף צילום של אישור התשלום.", "אפשר לשלוח כאן צילום של אישור התשלום ונבדוק."],
+  ];
+  function build(c, kind, ch) {
     const e = BY_KIND[kind];
     if (!e) return null;                              // call / other / unknown: no ready reply
     if (e.subOnly && c.kind !== "sub") return null;   // the "לא ידעתי שזה מנוי" reply only fits a subscription case
-    return { title: e.title, body: greet(c, e.body(c)), image: e.img || null };
+    let body = greet(c, e.body(c));
+    if (ch === "wa") WA_FIX.forEach(([a, b]) => { body = body.replace(a, b); });
+    return { title: e.title, body, image: e.img || null };
   }
   const hasReply = (c, kind) => !!build(c, kind);
 
   // the full list the dashboard shows (same order as before: pay, who, notrecv, [sub], paid, legal)
-  function list(c) {
+  function list(c, ch) {
     const order = ["pay", "who", "notrecv", "paid", "legal", "retsub"];
-    const out = order.map(k => build(c, k)).filter(Boolean).map(r => [r.title, r.body, r.image]);
-    const sub = build(c, "sub");
-    if (sub) out.splice(2, 0, [sub.title + " (לצרף את התמונה למייל)", sub.body, sub.image]);
+    const out = order.map(k => build(c, k, ch)).filter(Boolean).map(r => [r.title, r.body, r.image]);
+    const sub = build(c, "sub", ch);
+    if (sub) out.splice(2, 0, [sub.title + (ch === "wa" ? " (לצרף את התמונה בצ'אט)" : " (לצרף את התמונה למייל)"), sub.body, sub.image]);
     return out;
   }
 
