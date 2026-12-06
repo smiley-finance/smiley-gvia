@@ -40,9 +40,9 @@
 
   // from("table").select("*").eq(k, v).order(k, { ascending }) -> await gives { data, error }
   function from(table) {
-    const f = [], o = [];
+    const f = [], o = []; let rg = null;
     const q = {
-      select: () => q, eq: (k, v) => (f.push(r => r[k] === v), q), limit: () => q,
+      select: () => q, eq: (k, v) => (f.push(r => r[k] === v), q), limit: () => q, range: (a, b) => (rg = [a, b], q),
       order: (k, opt) => (o.push([k, opt && opt.ascending === false ? -1 : 1]), q),
       then: (ok, bad) => {
         const src = table === "cms_cases"     // real server: its own table. Here: read from the mock cases
@@ -51,7 +51,8 @@
               cs_forwarded_at: c.cs_forwarded_at || null, cs_forwarded_by: c.cs_forwarded_by || null, wa_status: c.wa_status || null, wa_touched_at: c.wa_touched_at || null, wa_last_at: c.wa_last_at || null }))
           : DB[TABLES[table]] || [];
         let rows = clone(src).filter(r => f.every(fn => fn(r)));
-        o.forEach(([k, d]) => rows.sort((a, b) => String(a[k] ?? "").localeCompare(String(b[k] ?? "")) * d));
+        if (o.length) rows.sort((a, b) => { for (const [k, d] of o) { const x = String(a[k] ?? "").localeCompare(String(b[k] ?? "")) * d; if (x) return x; } return 0; });   // first order() = main key
+        if (rg) rows = rows.slice(rg[0], Math.min(rg[1] + 1, rg[0] + 1000));   // like the real API: at most 1000 rows a page
         return wait({ data: rows, error: null }).then(ok, bad);
       },
     };

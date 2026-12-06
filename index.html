@@ -1590,16 +1590,27 @@ const R2M = m => m.round === 2, SNM = m => CMS_T.NAMES[m.stage];   // Round 2 = 
 // fingerprint of every table and re-downloads ONLY the tables that changed (a full load is ~450 KB; it used to run every 30 s
 // and on every database change). The first load and the ↻ button still download everything.
 const DQ = {
-  c:  ["coll_cases",    () => SB.from("coll_cases").select("*").eq("removed", false).order("latest", {ascending: false})],
-  p:  ["coll_payments", () => SB.from("coll_payments").select("*").order("paid_at", {ascending: false})],
+  c:  ["coll_cases",    () => SB.from("coll_cases").select("*").eq("removed", false).order("latest", {ascending: false}).order("phone")],
+  p:  ["coll_payments", () => SB.from("coll_payments").select("*").order("paid_at", {ascending: false}).order("id")],
   o:  ["coll_payouts",  () => SB.from("coll_payouts").select("*")],
-  ms: ["cms_messages",  () => SB.from("cms_messages").select(MSG_COLS).order("at", {ascending: false})],
-  ce: ["cms_events",    () => SB.from("cms_events").select("*")],
-  we: ["coll_events",   () => SB.from("coll_events").select("*")],
-  ec: ["cms_cases",     () => SB.from("cms_cases").select("*")],
+  ms: ["cms_messages",  () => SB.from("cms_messages").select(MSG_COLS).order("at", {ascending: false}).order("id")],
+  ce: ["cms_events",    () => SB.from("cms_events").select("*").order("id")],
+  we: ["coll_events",   () => SB.from("coll_events").select("*").order("phone").order("at").order("status")],
+  ec: ["cms_cases",     () => SB.from("cms_cases").select("*").order("phone")],
   sw: ["cms_switches",  () => SB.from("cms_switches").select("*")],
   rp: ["cms_replies",   () => SB.from("cms_replies").select("*").order("at", {ascending: false}).limit(100000)]};
 let DC = {}, DSIG = {};
+// PAGING (06.12.2026): the API returns at most 1000 rows per request; the big tables are read page by page (same as the server)
+const PAGED = new Set(["c", "p", "ms", "ce", "we", "ec"]);
+async function allRows(mk){
+  const out = [];
+  for (;;) {
+    const r = await mk().range(out.length, out.length + 999);
+    if (r.error) return r;
+    if (!r.data || !r.data.length) return { data: out, error: null };
+    out.push(...r.data);
+  }
+}
 async function load1(bg){
   let keys = Object.keys(DQ);
   const sg = SB.rpc ? SB.rpc("desk_sig").then(r => r, () => ({ error: true })) : Promise.resolve({ error: true });
@@ -1610,7 +1621,7 @@ async function load1(bg){
       if (!keys.length) { LOADED_AT = Date.now(); LOAD_FAIL = false; return upd(); }   // nothing changed: ~300 bytes spent
     }
   }
-  const got = await Promise.all(keys.map(k => DQ[k][1]()));
+  const got = await Promise.all(keys.map(k => PAGED.has(k) ? allRows(DQ[k][1]) : DQ[k][1]()));
   keys.forEach((k, i) => DC[k] = got[i]);
   sg.then(s => { if (!s.error && s.data && keys.every(k => !DC[k].error)) keys.forEach(k => DSIG[DQ[k][0]] = s.data[DQ[k][0]]); });
   const { c, p, o, ms, ce, we, ec, sw, rp } = DC;
