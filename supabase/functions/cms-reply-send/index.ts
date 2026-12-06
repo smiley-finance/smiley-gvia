@@ -124,7 +124,7 @@ async function waReplySend(sb: any, req: Request, reply: any, body: any, by: str
   const c = await loadCase(sb, reply.phone);
   if (!c) return json(req, { ok: false, error: "התיק לא נמצא" });
   const sendKind = (typeof body.kind === "string" && body.kind.trim()) ? body.kind.trim() : reply.kind;
-  const built = REPLIES.build(c, sendKind);
+  const built = REPLIES.build(c, sendKind, "wa");
   if (!built) return json(req, { ok: false, error: "אין תשובה מוכנה לסוג הזה" });
   if (!sendingOn) return json(req, { ok: false, error: "השליחה כבויה (CMS_SENDING)" });
   const off = await switchesOff(sb);

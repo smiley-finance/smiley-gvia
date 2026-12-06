@@ -188,6 +188,12 @@ export async function sendWaStage(sb: SupabaseClient, c: Case, stage: number,
   const plan = R.plan(c, stage, { log: o.log, now: o.now, ignoreQuiet: !!o.ignoreQuiet && testMode, only: o.only, flow: "wa", off: await switchesOff(sb) });
   if (plan.channels.wa && !o.manual && !waReady()) plan.errors.push("הוואטסאפ עוד לא מחובר (חסרים WA_TOKEN / WA_PHONE_ID)");
   if (plan.channels.wa && !o.manual && !allowed(c.phone)) plan.errors.push("מצב בדיקה: הטלפון לא ברשימת הבדיקה (CMS_TEST_TO)");
+  if (o.manual && !plan.errors.length) {                        // 💬 daily cap (all clickers together), Israel day
+    const { data: tw } = await sb.from("cms_messages").select("at").eq("channel", "wa").neq("status", "failed").gte("at", new Date(Date.now() - 36 * 3600e3).toISOString());
+    const ilDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(d), today = ilDay(o.now);
+    if ((tw || []).filter((m: { at: string }) => ilDay(new Date(m.at)) === today).length >= R.WA_DAY_CAP)
+      plan.errors.push(`הגענו למכסה היומית של ${R.WA_DAY_CAP} הודעות וואטסאפ. ממשיכים מחר`);
+  }
   if (plan.errors.length) return { ok: false, errors: plan.errors, warnings: plan.warnings, stage, sent: [], failed: [] };
   const w = plan.msg.wa;
   // 1. claim: the unique index refuses a second copy of this stage

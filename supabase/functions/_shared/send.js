@@ -204,6 +204,7 @@
   // opens the chat in WhatsApp with Yair's text, the clicker sends it from the business phone and clicks "sent".
   // Nothing is ever sent by the server, so the timer never picks WhatsApp. Set to false once Meta (Cloud API) is connected.
   const WA_MANUAL = true;
+  const WA_DAY_CAP = 40;          // 💬 most WhatsApp stages logged per day (all clickers together): a calm, human pace for one number
   function track(c, allLog, now, flow) {
     now = now || new Date();
     if (flow === "r2") return trackR2(c, allLog, now);
@@ -344,6 +345,9 @@
     } else {
       if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח בוואטסאפ ללקוח הזה`);
       if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעת וואטסאפ היום. שלב אחד ביום לכל היותר");
+      // one channel a day per customer (owner, 06.12.2026): no WhatsApp on a day they already got an email or SMS
+      const other = (ctx.log || []).filter(m => m.phone === c.phone && m.channel !== "wa" && m.status !== "failed" && m.status !== "bounced" && ilDay(m.at) === il(now).day);
+      if (other.length) errors.push(`הלקוח כבר קיבל היום ${other.some(m => m.channel === "email") ? "מייל" : "SMS"}. וואטסאפ רק ביום אחר (ערוץ אחד ביום)`);
       if (stage > 1 && !sent(stage - 1) && !(stage === 4 && st === "נשלח מכתב התראה")) errors.push(`קודם לשלוח את שלב ${stage - 1} בוואטסאפ`);
     }
     if (stage === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
@@ -371,5 +375,5 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { WA_MANUAL, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
