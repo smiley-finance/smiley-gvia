@@ -2364,7 +2364,7 @@ function waKit(c){
     <div class="hint">"📲 פתח בוואטסאפ" פותח את הצ'אט עם התשובה. שולחים, ולוחצים "✓ סמן שנשלחה". הסימון נשמר ללקוח הזה ונראה לכל מי שעובד על התיק. לא משנה סטטוס או טיימר.</div>
     ${link ? `<div class="btns" style="margin:6px 0 10px"><button class="btn sm" data-copy="${esc(link)}">🔗 העתק קישור תשלום</button></div>` : ""}
     ${L.map(([t, b, img]) => { const k = Object.keys(RK).find(x => RK[x][1] && t.startsWith(RK[x][1])), u = k && U[k];
-      return `<details class="msg${u ? " used" : ""}"><summary>${u ? "✓ " : ""}${esc(t)}${u ? ` <span class="chip ok">נשלחה ${hm(u.at)}${u.by ? " · " + esc(u.by.split("@")[0]) : ""}</span>` : ""}</summary>
+      return `<details class="msg${u ? " used" : ""}"><summary>${u ? "✓ " : ""}${esc(t)}${u ? ` <span class="chip ok">נשלחה ${new Date(u.at).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit" })}</span>` : ""}</summary>
         ${img ? `<img class="shot" src="${img}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${img}"><button class="btn sm" data-img="${img}">העתק תמונה</button>` : ""}<pre>${esc(b)}</pre>
         <div class="btns" style="margin:0"><a class="btn sm send" href="${wa(c.phone, b)}">📲 פתח בוואטסאפ</a><button class="btn sm" data-copy="${esc(b)}">📋 העתק</button>
         ${k ? `<button class="btn sm ${u ? "" : "p"}" data-used="${k}" data-on="${u ? 0 : 1}" data-title="${esc(t)}">${u ? "↩ בטל סימון" : "✓ סמן שנשלחה"}</button>` : ""}</div></details>`; }).join("")}`;
