@@ -852,6 +852,10 @@ h2{font-size:20px;margin:0 0 4px;font-weight:800}h3{font-size:14px;margin:18px 0
 .steps .btn.past{background:var(--soft);color:var(--ink)}
 .steps .btn.past::before{content:"✓";color:var(--ok);font-weight:700}
 .steps .btn.p{background:var(--acc);border-color:var(--acc);color:#fff;position:relative;z-index:1;box-shadow:0 2px 8px rgba(79,70,229,.35)}
+.wafind{display:grid;gap:8px}.wafind input{font-size:16px;padding:10px 12px;width:100%;box-sizing:border-box}
+.wafl{display:grid;gap:6px}.wafi{display:grid;grid-template-columns:2fr 1fr 2fr;gap:10px;align-items:center;text-align:start;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);color:inherit;font:inherit;cursor:pointer;min-height:44px}
+.wafi:hover{border-color:#16a34a;box-shadow:0 1px 6px #0001}
+@media(max-width:640px){.wafi{grid-template-columns:1fr auto}.wafi>span:last-child{grid-column:1/-1}}
 .hint{font-size:12px;color:var(--mute);margin-top:6px}.btns .hint,.msg .hint{width:100%}
 
 /* panel tabs */
@@ -2661,10 +2665,28 @@ function tracking(){
   trackSec(false); if (isE) trackSec(true);
   if (VIEW !== "sms") inbox();                                     // 📥 replies of this channel, under the boards (owner, 06.12.2026)
 }
+// 💬 search any customer on the WhatsApp page (owner, 07.12.2026): click → the case panel with the ready WhatsApp replies,
+// already filled with that customer's name, amount and payment link, to copy or open in WhatsApp
+let WAFQ = "";
+function waFind(){
+  const box = $("#wafr"); if (!box) return;
+  const q = WAFQ.trim().toLowerCase();
+  if (!q) { box.innerHTML = `<div class="hint">מחפשים לקוח ולוחצים עליו: נפתח התיק עם כל התשובות המוכנות לוואטסאפ, כבר עם השם, הסכום וקישור התשלום שלו. 📲 פותח בוואטסאפ, 📋 מעתיק, ✓ מסמן מה כבר נשלח.</div>`; return; }
+  const all = ALLCASES.filter(c => hit(c, q)), L = all.slice(0, 12);
+  box.innerHTML = L.length ? `<div class="wafl">${L.map(c => { const U = usedReplies(c.phone), n = Object.values(U).filter(Boolean).length,
+      t = CMS_SEND.track(c, MSGS, new Date(), "wa");
+    return `<button class="wafi" data-wafo="${c.phone}"><span><b>${esc(c.name || "")}</b> <span class="mute">${esc(local(c.phone))}</span></span>
+      <span>${esc(c.total || "")}</span>
+      <span class="mute">${t.closed ? "סגור" : t.stage ? "שלב " + t.stage + " נשלח" : "עוד לא נשלח"}${c.wa_status ? " · " + esc(c.wa_status) : ""}${n ? ` · ✓ ${n} תשובות נשלחו` : ""}</span></button>`; }).join("")}</div>
+    ${all.length > L.length ? `<div class="hint">ועוד ${all.length - L.length}. לחדד את החיפוש</div>` : ""}`
+    : `<div class="hint">לא נמצא לקוח</div>`;
+  box.querySelectorAll("[data-wafo]").forEach(b => b.onclick = () => openEmail(b.dataset.wafo, "wa"));
+}
 function trackSec(R2V){
   const CHN = VIEW === "sms" ? "sms" : VIEW === "wab" ? "wa" : "email", isE = CHN === "email", isW = CHN === "wa", OTH = isE ? "ה-SMS" : "המייל";
   const WAM = isW && CMS_SEND.WA_MANUAL;                           // 💬 manual mode: every stage is sent by hand from the business WhatsApp
   const UN = isE ? "מייל" : isW ? "וואטסאפ" : "SMS", UNS = isE ? "מיילים" : isW ? "הודעות וואטסאפ" : "SMS";
+  const wafFocus = document.activeElement && document.activeElement.id === "wafq";
   const X = R2V ? "2" : "", HOST = $("#trk" + (R2V ? "2" : "1")), LOGHOST = $("#trkLog" + (R2V ? "2" : "1")), TF = R2V ? TF2 : TF1, $h = q => HOST.querySelector(q), $$h = q => HOST.querySelectorAll(q);
   const TFL = R2V ? "r2" : CHN, SWK = R2V ? "email_r2" : CHN;      // 📧 page: Round 1 / Round 2 view
   const NM = R2V ? "📧 סבב 2" : isE ? "📧 מייל" : isW ? "💬 וואטסאפ" : "📱 SMS";
@@ -2707,7 +2729,10 @@ function trackSec(R2V){
       <span class="mute">${R2V ? `לכל מי שלא שילם, ${CMS_SEND.R2.after} ימים אחרי שלב 4 של סבב 1. אותם מיילים ואותם ימים, מייל בלבד, הכול אוטומטי.` : "פנייה ראשונה ידנית, שלבים 2–4 אוטומטיים."}</span></div>` : ""}
     ${WAM ? `<div class="card swbar wam"><b>📲 וואטסאפ ידני</b>
       <span class="mute">"📲 פתח בוואטסאפ" פותח את הצ'אט בוואטסאפ העסקי עם הנוסח של יאיר. שולחים, ואז "✓ שלחתי" רושם את השלב. שום דבר לא נשלח לבד.</span><span class="sp"></span>
-      <button class="btn send" id="waq" ${due.length ? "" : "disabled"}>▶ סבב שליחה · ${due.length} לקוחות</button></div>` : `<div class="card swbar"><b>מתג ${NM}</b>
+      <button class="btn send" id="waq" ${due.length ? "" : "disabled"}>▶ סבב שליחה · ${due.length} לקוחות</button></div>
+    <div class="card wafind"><b>🔍 חיפוש לקוח · תשובות מוכנות להעתקה</b>
+      <input id="wafq" placeholder="שם / טלפון / 4 ספרות אחרונות / הזמנה / מייל / מספר מעקב" value="${esc(WAFQ)}" autocomplete="off">
+      <div id="wafr"></div></div>` : `<div class="card swbar"><b>מתג ${NM}</b>
       <button class="btn sw ${on ? "on" : "off"}" data-sw="${SWK}" title="${SW[SWK + "_by"] ? "שונה לאחרונה: " + esc(SW[SWK + "_by"]) : ""}">${NM}: <b>${on ? "פועל" : "כבוי"}</b> <span class="mute">· ${on ? "לכבות" : "להפעיל"}</span></button>
       <span class="mute">${on ? `פועל: ${isW ? "הודעות וואטסאפ יוצאות" : UNS + " יוצאים"} בכל השלבים${isW ? " (בקצב איטי ואקראי, כדי לשמור על איכות המספר ב-Meta)" : ""}` : `כבוי: לא יוצא ${UN} בכלל, גם לא בשלבים האוטומטיים`}${othOn ? "" : ` · ⚠ גם ${OTH} כבוי`}</span></div>`}
     <div class="kpis tk">
@@ -2776,6 +2801,8 @@ function trackSec(R2V){
     SW[ch] = to; toast(`${SWN[ch]} ${to ? "הופעל" : "כובה"} לכל השליחות`); tracking();
   });
   if ($h("#waq")) $h("#waq").onclick = () => waQueue(true, CHN);
+  if ($h("#wafq")) { const i = $h("#wafq"); i.oninput = e => { WAFQ = e.target.value; waFind(); }; waFind();
+    if (wafFocus) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }   // a background refresh keeps the typing going
   if ($h("#waRepK")) $h("#waRepK").onclick = () => $("#trkInb").scrollIntoView({ behavior: "smooth" });
   $$h("[data-tsend]").forEach(b => b.onclick = e => { e.stopPropagation(); const [p, s] = b.dataset.tsend.split("|"); openSend(p, Number(s), undefined, CHN); });
   LOGHOST.querySelectorAll("[data-resend]").forEach(b => { b.onclick = e => { e.stopPropagation(); const [p, s, ch] = b.dataset.resend.split("|"); openSend(p, Number(s), ch, ch); }; });
