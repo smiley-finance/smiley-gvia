@@ -55,6 +55,7 @@ Deno.serve(async (req) => {
   if (!by) return json(req, { ok: false, error: "צריך להתחבר מחדש" });
   // 💬 manual mode: a clicker logs a WhatsApp message the customer wrote to the business phone (no Meta connection)
   if (body.log_wa) return waLogIncoming(sb, req, body.log_wa, by);
+  if (body.mark_used) return markUsed(sb, req, body.mark_used, by);
   const id = Number(body.reply_id);
   if (!Number.isInteger(id) || id <= 0) return json(req, { ok: false, error: "reply_id לא תקין" });
 
@@ -163,6 +164,23 @@ async function waLogIncoming(sb: any, req: Request, x: any, by: string) {
     subject: "💬 וואטסאפ", snippet: text, kind, kind_by: by, at: new Date().toISOString() }).select("*").single();
   if (error) return json(req, { ok: false, error: "לא נשמר: " + error.message });
   return json(req, { ok: true, reply: data });
+}
+
+// 💬 a ready WhatsApp reply was sent to this customer by hand (or the mark is taken back). Owner, 06.12.2026: see per customer
+// which ready replies were already used. One row in cms_events (flow wa, NO status: no status, stage or timer changes);
+// the dashboard reads the latest row per reply kind (#kind at the end of the note) and shows ✓ to every clicker.
+const USED_KINDS = ["pay", "who", "notrecv", "paid", "legal", "retsub", "sub"];
+// deno-lint-ignore no-explicit-any
+async function markUsed(sb: any, req: Request, x: any, by: string) {
+  const phone = String(x?.phone || "").replace(/\D/g, ""), kind = String(x?.kind || "");
+  if (!USED_KINDS.includes(kind)) return json(req, { ok: false, error: "סוג תשובה לא מוכר" });
+  const { data: known } = await sb.from("coll_cases").select("phone").eq("phone", phone).maybeSingle();
+  if (!known) return json(req, { ok: false, error: "הלקוח לא נמצא" });
+  const title = String(x?.title || "").replace(/[\r\n#]/g, " ").slice(0, 80);
+  const note = `${x?.on === false ? "↩ בוטל הסימון של תשובה מוכנה" : "💬 נשלחה תשובה מוכנה"}: ${title} #${kind}`;
+  const { data, error } = await sb.from("cms_events").insert({ phone, status: null, note, by_email: by, flow: "wa" }).select("*").single();
+  if (error) return json(req, { ok: false, error: "לא נשמר: " + error.message });
+  return json(req, { ok: true, event: data });
 }
 
 // 💬 manual mode, outgoing: the clicker sent Yair's ready reply from the business phone -> mark it answered (one per reply, atomic)

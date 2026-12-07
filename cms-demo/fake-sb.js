@@ -219,6 +219,11 @@
         return wait({ data: Object.assign({ ok: !r.error, sent: [], failed: [] }, r.data || {}, r.error ? { ok: false, error: r.error.message } : {}), error: null }, 600);
       }
       if (name === "cms-health") return wait({ data: health(), error: null }, 300 + Math.random() * 300);
+      if (name === "cms-reply-send" && b.mark_used) {           // 💬 a ready reply marked as sent / unmarked
+        const x = b.mark_used, ev = { id: Date.now(), phone: x.phone, status: null, flow: "wa", by_email: "agent@mock.test", at: new Date().toISOString(),
+          note: `${x.on === false ? "↩ בוטל הסימון של תשובה מוכנה" : "💬 נשלחה תשובה מוכנה"}: ${x.title} #${x.kind}` };
+        DB.cms_events.push(ev); save(); return wait({ data: { ok: true, event: ev }, error: null }, 300);
+      }
       if (name === "cms-reply-send" && b.log_wa) {               // 💬 manual: a clicker logs what the customer wrote
         DB.replies = DB.replies || []; const r = { id: 900 + DB.replies.length, msg_id: "wa:m:" + Date.now(), phone: b.log_wa.phone, from_email: null, subject: "💬 וואטסאפ",
           snippet: b.log_wa.text, kind: b.log_wa.kind || "other", kind_by: "agent@mock.test", at: new Date().toISOString(), handled_at: null, replied_at: null };
