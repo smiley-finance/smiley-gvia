@@ -43,8 +43,36 @@ Manager actions (marking a month's commission as paid) are checked on the server
 - Don't send data anywhere except Supabase. No analytics or trackers.
 - Test on your branch before opening the PR.
 
-## Email + SMS (CMS)
-A second flow next to WhatsApp, in the tab "📧 מייל / SMS": stage 1 is sent by the agent, stages 2–4 go out automatically (day 3, day 8 with the letter, day 11, all counted from stage 1), Sunday–Thursday 08:00–20:00 only, never on Shabbat or chagim.
-It has its own status and history (`cms_cases`, `cms_events`, `cms_messages`); the WhatsApp status is never changed by it. The page's only write for it is the RPC `cms_set_status`; sending is done by the Supabase Edge Function `cms-send`.
-Server side (SQL, functions, setup steps, rollback): `supabase/README.md`. Nothing is sent while the `CMS_SENDING` secret is not `on`.
+## The pages (tabs)
+- **📊 סיכום**: the day / week / month at a glance (sent, paid, open).
+- **👥 לקוחות**: every customer case. Clicking a card opens the customer panel (phases, history, orders, shipments, ready replies).
+- **📧 מייל**: the email flow. A Round 1 / Round 2 switch, a board with one column per stage, the replies inbox and the log of sent emails.
+- **📱 SMS**: the same board for SMS.
+- **💬 וואטסאפ**: the WhatsApp flow, sent by hand (see below).
+- **עמלות ושכר**: commission and pay (managers).
 
+On every send page, a **send order** picker (amount high → low, low → high, newest → oldest, oldest → newest) decides the order of the board and of the **▶ סבב שליחה** send round (one customer after another). The choice is remembered in the browser.
+
+## Email + SMS (CMS)
+Stage 1 is sent by the agent. Stages 2–4 go out automatically (day 3, day 8 with the letter, day 11, all counted from stage 1), Sunday–Thursday 08:00–20:00 only, never on Shabbat or chagim. The scheduler runs every 15 minutes and sends at most 20 per run, so a large batch due at the same hour goes out over the next runs.
+Each flow has its own status and history (`cms_cases`, `cms_events`, `cms_messages`); the old WhatsApp status in `coll_cases` is never changed by it. The page's writes for it are RPCs only (`cms_set_status`, `cms_set_sms_status`, `cms_set_r2_status`, `cms_set_wa_status`, `cms_set_switch`, `cms_reply_set`, `cms_set_cs_forward`); sending is done by the Supabase Edge Function `cms-send`.
+Each channel has a main switch on its page (two clicks to change). Off = nothing goes out on that channel, including the automatic stages.
+
+**Email Round 2**: the same 4 emails again, email only, starting automatically 7 days after Round 1 stage 4 for customers who still haven't paid. Its own status, history and switch (`email_r2`), shown on the 📧 page under "סבב 2".
+
+**Customer replies** (📥 inbox on each page): `cms-inbox` reads the collections@ inbox (read only) every 15 minutes and sorts each reply into one of Yair's ready-reply types. The agent sends the ready reply from the dashboard (`cms-reply-send`), in the same Gmail thread. A reply never pauses the timer.
+
+## WhatsApp (manual mode)
+WhatsApp is sent **by hand** from the business WhatsApp (`WA_MANUAL = true` in `send.js`). The server never sends WhatsApp.
+- **📲 פתח בוואטסאפ** opens the chat in the WhatsApp **app** (`whatsapp://send?phone=…&text=…`, not WhatsApp Web) with Yair's text already written. The agent sends it there, then clicks **✓ שלחתי** in the dashboard to log the stage. At stage 3, **📄 הורד את המכתב** downloads the letter to attach in the chat.
+- Limits that protect the number: at most **40** WhatsApp stages a day for all agents together (`WA_DAY_CAP`, checked on the server too), one stage a day per customer, and no WhatsApp on a day the customer already got an email or SMS (one channel a day).
+- **🔍 חיפוש לקוח** at the top of the page: search by name, phone, last 4 digits, order, email or tracking number. Clicking a result opens the customer panel.
+- **Ready WhatsApp replies** in the customer panel (on the 💬 page): each reply is filled with the customer's name, amount and payment link, with 📲 open in WhatsApp, 📋 copy and **✓ סמן שנשלחה**. The mark is saved per customer (a `cms_events` row, flow `wa`, no status, written by `cms-reply-send` with `mark_used`) and every agent sees it as "✓ נשלחה DD.MM". It never changes a status or the timer. **↩ בטל סימון** undoes it.
+- The Cloud API version (automatic sending through Meta, `cms-wa-hook`) is built but not in use while `WA_MANUAL` is true.
+
+## Texts and send rules
+The source is `supabase/functions/_shared/` (`templates.js`, `send.js`, `replies.js`). The Edge Functions use these files directly; `index.html` holds a copy. After editing them, run `python supabase/sync_index.py` to copy them into `index.html`. Never edit the copied block inside `index.html`.
+Changes to a customer-facing text or link go to Yair first.
+
+Server side (SQL, functions, setup steps, rollback): `supabase/README.md`. Nothing is sent while the `CMS_SENDING` secret is not `on`.
+Preview with fake data: `cms-demo/README.md`.
