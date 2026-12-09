@@ -63,7 +63,8 @@ function merge(c: Case, e?: Case | null): Case {
   return Object.assign(c, { email_status: e?.email_status || "חדש", email_touched_at: e?.email_touched_at || null, email_last_at: e?.email_last_at || null,
     sms_status: e?.sms_status || null, sms_touched_at: e?.sms_touched_at || null, sms_last_at: e?.sms_last_at || null,
     wa_status: e?.wa_status || null, wa_touched_at: e?.wa_touched_at || null, wa_last_at: e?.wa_last_at || null,
-    r2_status: e?.r2_status || null, r2_touched_at: e?.r2_touched_at || null, r2_last_at: e?.r2_last_at || null });   // null sms_status: send.js smsStatus()
+    r2_status: e?.r2_status || null, r2_touched_at: e?.r2_touched_at || null, r2_last_at: e?.r2_last_at || null,
+    name_he: e?.name_he || null, name_use_he: !!e?.name_use_he });   // Hebrew name for the messages (templates.js nm())   // null sms_status: send.js smsStatus()
 }
 export async function loadCase(sb: SupabaseClient, phone: string): Promise<Case | null> {
   const [{ data: c }, { data: e }] = await Promise.all([

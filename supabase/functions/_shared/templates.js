@@ -21,6 +21,11 @@
   const plain = s => String(s).replace(/\*\*/g, "");                                   // **bold** -> bold
   const rich = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");                     // escaped, then **bold** -> <b>
   const local = p => p && String(p).startsWith("972") ? "0" + String(p).slice(3) : String(p || "");
+  // the name used in every message (09.12.2026): the Hebrew name a clicker saved, when its switch is on; otherwise the original.
+  // name_he = how the customer is called in full ("דניאל כהן" or just "דניאל"); the greeting uses its first word.
+  const heOn = c => !!(c && c.name_use_he && String(c.name_he || "").trim());
+  const nm = c => heOn(c) ? String(c.name_he).trim().split(/\s+/)[0] : (c.first_name || "");
+  const nmFull = c => heOn(c) ? String(c.name_he).trim() : (c.name || c.first_name || "");
   const ordWord = c => (String(c.orders_label || "").includes(",") ? "הזמנות " : "הזמנה ") + c.orders_label;
 
   // "what happened" line, same wording as the WhatsApp template (msgs() in the dashboard)
@@ -41,7 +46,7 @@
   }
   const daysWord = n => n === 1 ? "יום אחד" : `${n} ימים`;
   function blocks(c, stage, ctx) {
-    const n = c.first_name || c.name || "", due = ctx.due, ord = ordWord(c), left = daysWord(daysTo(due, ctx.now) ?? 3);
+    const n = nm(c) || nmFull(c), due = ctx.due, ord = ordWord(c), left = daysWord(daysTo(due, ctx.now) ?? 3);
     const hi = { t: "p", v: `שלום ${n},` };
     if (stage === 1) return {
       subject: `חוב פתוח בסך ${c.total} · ${ord}`,
@@ -66,7 +71,7 @@
         { t: "h", v: "שאלות נפוצות" }, { t: "faq" }] };
     if (stage === 3) return {
       subject: `מכתב התראה רשמי · חוב בסך ${c.total}`,
-      pre: `מצורף מכתב התראה. ניתן להסדיר את החוב עד ${due}.`, attach: `מכתב התראה - ${c.name || n}.pdf`,
+      pre: `מצורף מכתב התראה. ניתן להסדיר את החוב עד ${due}.`, attach: `מכתב התראה - ${nmFull(c) || n}.pdf`,
       b: [hi, { t: "p", v: `החוב בסך ${c.total} טרם הוסדר.` },
         { t: "letter" },
         { t: "summary", title: "מכתב התראה" },
@@ -176,7 +181,7 @@
   // ---------- SMS: a short one-way notification; the email has the details ----------
   // Hebrew SMS = UCS-2: 70 characters for one message, 67 per part when longer. Aim: 2 parts at most.
   function sms(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const mail = ctx.hasEmail !== false;
     const RLM = String.fromCharCode(0x200F);                  // invisible right-to-left mark (U+200F)
     return RLM + {
@@ -211,7 +216,7 @@
   // review): say who we are and which order, explain the debt, invite a reply here, letter attached at stage 3,
   // no "no further contact" line at stage 4. Same amounts, dates and links as Yair's SMS texts.
   function waText(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
     return {
       1: `שלום ${n}, כאן מחלקת הכספים של Smiley (try-smiley.com).\nהתשלום על ${o} בוטל דרך חברת האשראי, ונשאר חוב פתוח של ${c.total} על משלוחים שכבר סופקו.\nאפשר לשלם בקישור האישי עד ${d}:\n${L}\nיש שאלה, או שכבר שילמת? אפשר לענות כאן ונבדוק.`,
       2: `שלום ${n}, תזכורת מ-Smiley: החוב של ${c.total} על ${o} עדיין פתוח.\nלתשלום עד ${d}:\n${L}\nאם משהו לא ברור, אפשר לענות כאן.`,
@@ -220,7 +225,7 @@
     }[stage];
   }
   function wa(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
     // manual = the approved WhatsApp text above (what the clicker sends by hand); text = the Meta template (API mode, unused now)
@@ -238,5 +243,5 @@
              sms: sm, smsInfo: segs(sm), wa: wa(c, stage, ctx), statusAfter: STATUS_AFTER[stage] };
   }
 
-  root.CMS_T = { render, segs, wa, WA_BODY, WA_TEMPLATES, NAMES, STATUS_AFTER, local };
+  root.CMS_T = { render, segs, wa, WA_BODY, WA_TEMPLATES, NAMES, STATUS_AFTER, local, nm, nmFull, heOn };
 })(typeof window !== "undefined" ? window : globalThis);

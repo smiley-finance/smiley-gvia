@@ -5,7 +5,9 @@
 (function (root) {
   const CONSENT_IMG = "https://cdn.shopify.com/s/files/1/0638/7816/8733/files/WhatsApp_Image_2026-10-27_at_01.43.26.jpg?v=1793091924";
   const local = p => p && String(p).startsWith("972") ? "0" + String(p).slice(3) : String(p || "");
-  const greet = (c, b) => `שלום ${c.first_name || ""},\n\n${b}\n\nבברכה,\nמחלקת הכספים · Smiley`;
+  // same rule as nm() in templates.js: the saved Hebrew name when its switch is on, else the original first name
+  const nm = c => c.name_use_he && String(c.name_he || "").trim() ? String(c.name_he).trim().split(/\s+/)[0] : (c.first_name || "");
+  const greet = (c, b) => `שלום ${nm(c)},\n\n${b}\n\nבברכה,\nמחלקת הכספים · Smiley`;
   const shipLines = c => (c.orders || []).flatMap(o => (o.shipments || []).map(s =>
     `הזמנה ${o.order}: ${s.carrier} ${s.tracking} · ${s.status}${s.date ? " · " + s.date : ""}\n${s.tracking_url}`)).join("\n");
 
