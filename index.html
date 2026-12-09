@@ -32,6 +32,11 @@
   const plain = s => String(s).replace(/\*\*/g, "");                                   // **bold** -> bold
   const rich = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");                     // escaped, then **bold** -> <b>
   const local = p => p && String(p).startsWith("972") ? "0" + String(p).slice(3) : String(p || "");
+  // the name used in every message (09.12.2026): the Hebrew name a clicker saved, when its switch is on; otherwise the original.
+  // name_he = how the customer is called in full ("דניאל כהן" or just "דניאל"); the greeting uses its first word.
+  const heOn = c => !!(c && c.name_use_he && String(c.name_he || "").trim());
+  const nm = c => heOn(c) ? String(c.name_he).trim().split(/\s+/)[0] : (c.first_name || "");
+  const nmFull = c => heOn(c) ? String(c.name_he).trim() : (c.name || c.first_name || "");
   const ordWord = c => (String(c.orders_label || "").includes(",") ? "הזמנות " : "הזמנה ") + c.orders_label;
 
   // "what happened" line, same wording as the WhatsApp template (msgs() in the dashboard)
@@ -52,7 +57,7 @@
   }
   const daysWord = n => n === 1 ? "יום אחד" : `${n} ימים`;
   function blocks(c, stage, ctx) {
-    const n = c.first_name || c.name || "", due = ctx.due, ord = ordWord(c), left = daysWord(daysTo(due, ctx.now) ?? 3);
+    const n = nm(c) || nmFull(c), due = ctx.due, ord = ordWord(c), left = daysWord(daysTo(due, ctx.now) ?? 3);
     const hi = { t: "p", v: `שלום ${n},` };
     if (stage === 1) return {
       subject: `חוב פתוח בסך ${c.total} · ${ord}`,
@@ -77,7 +82,7 @@
         { t: "h", v: "שאלות נפוצות" }, { t: "faq" }] };
     if (stage === 3) return {
       subject: `מכתב התראה רשמי · חוב בסך ${c.total}`,
-      pre: `מצורף מכתב התראה. ניתן להסדיר את החוב עד ${due}.`, attach: `מכתב התראה - ${c.name || n}.pdf`,
+      pre: `מצורף מכתב התראה. ניתן להסדיר את החוב עד ${due}.`, attach: `מכתב התראה - ${nmFull(c) || n}.pdf`,
       b: [hi, { t: "p", v: `החוב בסך ${c.total} טרם הוסדר.` },
         { t: "letter" },
         { t: "summary", title: "מכתב התראה" },
@@ -187,7 +192,7 @@
   // ---------- SMS: a short one-way notification; the email has the details ----------
   // Hebrew SMS = UCS-2: 70 characters for one message, 67 per part when longer. Aim: 2 parts at most.
   function sms(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const mail = ctx.hasEmail !== false;
     const RLM = String.fromCharCode(0x200F);                  // invisible right-to-left mark (U+200F)
     return RLM + {
@@ -222,7 +227,7 @@
   // review): say who we are and which order, explain the debt, invite a reply here, letter attached at stage 3,
   // no "no further contact" line at stage 4. Same amounts, dates and links as Yair's SMS texts.
   function waText(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3), o = ordWord(c);
     return {
       1: `שלום ${n}, כאן מחלקת הכספים של Smiley (try-smiley.com).\nהתשלום על ${o} בוטל דרך חברת האשראי, ונשאר חוב פתוח של ${c.total} על משלוחים שכבר סופקו.\nאפשר לשלם בקישור האישי עד ${d}:\n${L}\nיש שאלה, או שכבר שילמת? אפשר לענות כאן ונבדוק.`,
       2: `שלום ${n}, תזכורת מ-Smiley: החוב של ${c.total} על ${o} עדיין פתוח.\nלתשלום עד ${d}:\n${L}\nאם משהו לא ברור, אפשר לענות כאן.`,
@@ -231,7 +236,7 @@
     }[stage];
   }
   function wa(c, stage, ctx) {
-    const n = c.first_name || "", L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
+    const n = nm(c), L = c.short_link || c.payment_link, d = shortDate(ctx.due), left = daysWord(daysTo(ctx.due, ctx.now) ?? 3);
     const params = { 1: [n, c.total, c.orders_label, d, L], 2: [c.total, d, L], 3: [c.total, d, L], 4: [left, c.total, d, L] }[stage].map(v => String(v ?? ""));
     const text = WA_BODY[stage].replace(/\{\{(\d)\}\}/g, (_, i) => params[i - 1]);
     // manual = the approved WhatsApp text above (what the clicker sends by hand); text = the Meta template (API mode, unused now)
@@ -249,7 +254,7 @@
              sms: sm, smsInfo: segs(sm), wa: wa(c, stage, ctx), statusAfter: STATUS_AFTER[stage] };
   }
 
-  root.CMS_T = { render, segs, wa, WA_BODY, WA_TEMPLATES, NAMES, STATUS_AFTER, local };
+  root.CMS_T = { render, segs, wa, WA_BODY, WA_TEMPLATES, NAMES, STATUS_AFTER, local, nm, nmFull, heOn };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <script>
@@ -642,7 +647,9 @@
 (function (root) {
   const CONSENT_IMG = "https://cdn.shopify.com/s/files/1/0638/7816/8733/files/WhatsApp_Image_2026-10-27_at_01.43.26.jpg?v=1793091924";
   const local = p => p && String(p).startsWith("972") ? "0" + String(p).slice(3) : String(p || "");
-  const greet = (c, b) => `שלום ${c.first_name || ""},\n\n${b}\n\nבברכה,\nמחלקת הכספים · Smiley`;
+  // same rule as nm() in templates.js: the saved Hebrew name when its switch is on, else the original first name
+  const nm = c => c.name_use_he && String(c.name_he || "").trim() ? String(c.name_he).trim().split(/\s+/)[0] : (c.first_name || "");
+  const greet = (c, b) => `שלום ${nm(c)},\n\n${b}\n\nבברכה,\nמחלקת הכספים · Smiley`;
   const shipLines = c => (c.orders || []).flatMap(o => (o.shipments || []).map(s =>
     `הזמנה ${o.order}: ${s.carrier} ${s.tracking} · ${s.status}${s.date ? " · " + s.date : ""}\n${s.tracking_url}`)).join("\n");
 
@@ -1402,6 +1409,70 @@ header .btn:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255
   .nav .tab.on{background:var(--accbg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent)}
   header .btn{min-height:32px}
 }
+/* ---- case panel redesign (09.12.2026): who + money + shipping on top, channel switch, next step, stage track, tabs ---- */
+.ep .dhead.ep2{padding:14px 18px 10px;display:grid;gap:10px}
+.ep2 .eh1{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:start}
+.ep2 h2{margin:0;font-size:22px;line-height:1.2}
+.ep2 .esub{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);font-size:13px;margin-top:4px}
+.ep2 .esub>span{display:inline-flex;align-items:center;gap:2px}
+.ep2 .ic{border:0;background:transparent;color:inherit;cursor:pointer;font-size:12px;padding:2px 5px;border-radius:6px;opacity:.6}
+.ep2 .ic:hover{opacity:1;background:var(--soft)}
+.ep2 .eamt{text-align:center;padding:6px 12px;border-radius:12px;background:var(--badbg);min-width:86px}
+.ep2 .eamt b{display:block;font-size:22px;line-height:1.15}
+.ep2 .eamt span{font-size:12px;color:var(--mute)}
+.ep2 .eamt.ok{background:var(--okbg)}
+.ep .dhead.ep2 #epx{float:none}
+.shipb{--sbc:#9ca3af;display:grid;grid-template-columns:1fr auto;grid-template-areas:"a c" "b c";gap:2px 10px;align-items:center;border-radius:12px;padding:9px 12px;border:1px solid var(--line);border-inline-start:6px solid var(--sbc);background:var(--soft)}
+.shipb .sb1{grid-area:a;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.shipb .sb2{grid-area:b;font-size:13px;color:var(--mute)}.shipb .sb3{grid-area:c;display:flex;gap:6px}
+.shipb .sbk{font-weight:800;font-size:15px}
+.shipb .sbd{font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--card);border:1px solid var(--sbc)}
+.shipb .tn{font-family:ui-monospace,Consolas,monospace;direction:ltr;unicode-bidi:embed}
+.shipb.s1,.sdot.s1{--sbc:#16a34a}.shipb.s2,.sdot.s2{--sbc:#2563eb}.shipb.s3,.sdot.s3{--sbc:#d97706}
+.sdot{--sbc:#9ca3af;display:inline-block;width:8px;height:8px;border-radius:50%;margin-inline-end:6px;background:var(--sbc)}
+.ep2 .fsw{margin:0}
+.ep2 .fsw button{display:flex;flex-direction:column;align-items:center;padding:6px 8px;line-height:1.3}
+.ep .dbody>*+*{margin-top:12px}
+.eflags{display:flex;gap:6px;flex-wrap:wrap}
+.esec{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.esh{font-size:13px;font-weight:700;color:var(--mute);margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.etr{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.ets{font:inherit;color:inherit;text-align:start;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px;display:grid;gap:3px;align-content:start;min-height:70px}
+button.ets{cursor:pointer}button.ets:hover{border-color:var(--acc)}
+.ets .etn{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:800;background:var(--soft)}
+.ets .ett{font-size:13px;font-weight:700;line-height:1.25}
+.ets .etd{font-size:11px;color:var(--mute)}
+.ets.done{background:linear-gradient(180deg,var(--okbg),var(--card) 80%)}.ets.done .etn{background:var(--ok);color:#fff}
+.ets.nx{border-color:var(--acc);box-shadow:0 0 0 2px var(--accbg)}.ets.nx .etn{background:var(--acc);color:#fff}
+.ers{margin-top:6px}
+.ebar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ebar .btn.on{border-color:var(--acc);background:var(--accbg)}
+.estm summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:5px 10px;font-size:13px;display:flex;gap:6px;align-items:center;background:var(--card)}
+.estm summary::-webkit-details-marker{display:none}
+.estm[open]{flex-basis:100%}.estm[open] .steps{margin-top:8px}
+.etl{display:grid}
+.eti{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.eti .etw{color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.eti.m b{color:var(--acc)}
+.ep .ptabs{margin:4px 0 10px;overflow:visible;flex-wrap:wrap}
+@media (max-width:620px){.etr{grid-template-columns:1fr 1fr}.shipb{grid-template-columns:1fr;grid-template-areas:"a" "b" "c"}.ep2 .eh1{grid-template-columns:1fr auto}}
+.cu.s1{box-shadow:inset -4px 0 0 #16a34a}.cu.s2{box-shadow:inset -4px 0 0 #2563eb}.cu.s3{box-shadow:inset -4px 0 0 #d97706}
+.enm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:10px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:var(--card)}
+.enm.need{border-color:#d97706;background:color-mix(in srgb,#d97706 8%,var(--card))}
+.enm.he{border-color:#16a34a;background:color-mix(in srgb,#16a34a 7%,var(--card))}
+.enm .enmf{display:flex;gap:6px;flex:1 1 260px}
+.enm input{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;background:var(--card);color:inherit}
+.kd.nmk{font-size:11px;font-weight:700;border:1px solid #d97706;color:#b45309;border-radius:99px;padding:1px 8px;margin-inline-start:6px}
+.kd.nmk.ok{border-color:#16a34a;color:#15803d}
+.pfs button.on.nm{border-color:#d97706;box-shadow:0 0 0 2px rgba(217,119,6,.22)}
+:root[data-theme="dark"] .kd.nmk{color:#fbbf24}:root[data-theme="dark"] .kd.nmk.ok{color:#4ade80}
+.qc .btn.on{border-color:var(--acc);background:var(--accbg)}
+.kd.shk{align-self:flex-start;width:fit-content;display:inline-flex;align-items:center;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:99px;padding:1px 8px;margin-inline-start:6px;background:var(--card)}
+.cu2 .cship{grid-column:1/-1}
+.pfs.shf{align-items:center}.pfs.shf>.mute{font-size:13px}
+.pfs.shf button.on.s1{border-color:#16a34a}.pfs.shf button.on.s2{border-color:#2563eb}.pfs.shf button.on.s3{border-color:#d97706}
+.pr{display:inline-grid;place-items:center;min-width:34px;height:24px;border-radius:8px;font-weight:800;font-size:13px;background:var(--soft)}
+.pr.hi{background:#dcfce7;color:#15803d}.pr.md{background:#dbeafe;color:#1d4ed8}.pr.lo{background:#fef3c7;color:#b45309}
+:root[data-theme="dark"] .pr.hi{background:rgba(74,222,128,.15);color:#4ade80}:root[data-theme="dark"] .pr.md{background:rgba(96,165,250,.15);color:#93c5fd}:root[data-theme="dark"] .pr.lo{background:rgba(251,191,36,.15);color:#fbbf24}
 </style>
 </head>
 <body>
@@ -1639,7 +1710,8 @@ async function load1(bg){
     x.sms_status = e ? e.sms_status || null : null; x.sms_touched_at = e ? e.sms_touched_at : null; x.sms_last_at = e ? e.sms_last_at : null;
     x.wa_status = e ? e.wa_status || null : null; x.wa_touched_at = e ? e.wa_touched_at || null : null; x.wa_last_at = e ? e.wa_last_at || null : null;
     x.r2_status = e ? e.r2_status || null : null; x.r2_touched_at = e ? e.r2_touched_at || null : null; x.r2_last_at = e ? e.r2_last_at || null : null;
-    x.cs_forwarded_at = e ? e.cs_forwarded_at || null : null; x.cs_forwarded_by = e ? e.cs_forwarded_by || null : null; });
+    x.cs_forwarded_at = e ? e.cs_forwarded_at || null : null; x.cs_forwarded_by = e ? e.cs_forwarded_by || null : null;
+    x.name_he = e ? e.name_he || null : null; x.name_use_he = !!(e && e.name_use_he); x.name_by = e ? e.name_by || null : null; x.name_at = e ? e.name_at || null : null; });
   const newPays = first ? [] : (p.data || []).filter(x => !PAYS.some(y => y.id === x.id) && x.amount > 0);
   ALLCASES = c.data || [];                                     // tracking also counts closed / paid cases
   CASES = (c.data || []).filter(x => !isPaid(x));            // paid and verified = gone from the desk
@@ -1854,7 +1926,7 @@ $("#q").oninput = render; $("#fs").onchange = render;
 
 // ---------- ready messages (same wording as the guide PDF) ----------
 function msgs(c){
-  const n = c.first_name || "", ord = (c.orders_label.includes(",") ? "הזמנות " : "הזמנה ") + c.orders_label, link = c.payment_link, d7 = plus(7), d14 = plus(14);
+  const n = CMS_T.nm(c), ord = (c.orders_label.includes(",") ? "הזמנות " : "הזמנה ") + c.orders_label, link = c.payment_link, d7 = plus(7), d14 = plus(14);
   const mid = c.variant === "fraud"
     ? `המוצרים בהזמנה (${ord}) נשלחו לכתובת שנמסרה בהזמנה. התשלום עליהם, בסך ${c.total}, בוטל דרך חברת האשראי של בעל הכרטיס, והסכום עדיין לא שולם.`
     : `המוצרים שהזמנת (${ord}) נשלחו${c.variant === "delivered" ? " ונמסרו" : ""} לכתובתך. התשלום עליהם, בסך ${c.total}, בוטל דרך חברת האשראי, והסכום עדיין לא שולם.`;
@@ -1998,6 +2070,55 @@ async function setCS(phone, on){
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-csf]"); if (!b) return;
   setCS(b.dataset.csf, b.dataset.on === "1");
+});
+
+// ---------- ✍️ Hebrew name for the messages (09.12.2026) ----------
+// Many customers typed their name in English. A clicker saves a Hebrew version (cms_cases.name_he via RPC cms_set_name_he)
+// and a switch picks which one the messages use (name_use_he). The original (coll_cases) is never changed, so "back to the
+// original" is just the switch off. Until someone switches, the messages go out with the name as it is.
+const latinName = c => /[A-Za-z]/.test(c.first_name || c.name || "") && !/[\u05D0-\u05EA]/.test(c.first_name || c.name || "");
+const needHe = c => latinName(c) && !CMS_T.heOn(c);
+// a small first-step suggestion for common names (a clicker always checks it; nothing switches on its own)
+const HEN = { daniel: "דניאל", david: "דוד", michael: "מיכאל", michal: "מיכל", sarah: "שרה", sara: "שרה", yossi: "יוסי", yosef: "יוסף", joseph: "יוסף", moshe: "משה",
+  avi: "אבי", eli: "אלי", noa: "נועה", maya: "מאיה", tamar: "תמר", shira: "שירה", yael: "יעל", itay: "איתי", itai: "איתי", omer: "עומר", guy: "גיא", ron: "רון",
+  dana: "דנה", liat: "ליאת", alon: "אלון", amit: "עמית", idan: "עידן", tal: "טל", yuval: "יובל", noam: "נועם", ori: "אורי", roni: "רוני", shir: "שיר", adi: "עדי",
+  chen: "חן", lior: "ליאור", eden: "עדן", nir: "ניר", oren: "אורן", yoni: "יוני", ben: "בן", ariel: "אריאל", nadav: "נדב", yonatan: "יונתן", jonathan: "יונתן",
+  natalie: "נטלי", anna: "אנה", olga: "אולגה", alex: "אלכס", alexander: "אלכסנדר", dmitri: "דמיטרי", sergey: "סרגיי", irina: "אירינה", elena: "אלנה",
+  maria: "מריה", john: "ג'ון", mohammed: "מוחמד", muhammad: "מוחמד", ahmad: "אחמד", ahmed: "אחמד", rachel: "רחל", rivka: "רבקה", lea: "לאה", leah: "לאה",
+  hila: "הילה", gal: "גל", inbal: "ענבל", keren: "קרן", hadas: "הדס", efrat: "אפרת", avraham: "אברהם", yitzhak: "יצחק", yaakov: "יעקב", jacob: "יעקב",
+  cohen: "כהן", kohen: "כהן", levi: "לוי", levy: "לוי", mizrahi: "מזרחי", peretz: "פרץ", biton: "ביטון", dahan: "דהן", friedman: "פרידמן", katz: "כץ", shapiro: "שפירא" };
+const heGuess = c => { const w = String(c.name || c.first_name || "").trim().split(/\s+/).map(x => HEN[x.toLowerCase()]);
+  return w.length && w[0] ? w.filter(Boolean).join(" ") : ""; };
+function nameRow(c){
+  if (!latinName(c) && !c.name_he) return "";
+  const on = CMS_T.heOn(c), g = c.name_he || heGuess(c);
+  const who = c.name_by ? `<span class="mute">· ${esc(c.name_by)}</span>` : "";
+  if (c.name_he && !NMED[c.phone]) return `<div class="enm ${on ? "he" : ""}">
+      <span>✍️ שם בהודעות: <b>${esc(on ? CMS_T.nm(c) : c.first_name || c.name)}</b> <span class="mute">(${on ? "עברית · מקור: " + esc(c.first_name || c.name) : "מקור · בעברית: " + esc(c.name_he)})</span> ${who}</span>
+      <span class="sp"></span>
+      <button class="btn sm" data-nmuse="${c.phone}" data-on="${on ? 0 : 1}">${on ? "↩️ חזרה לשם המקורי" : "🔁 החלף לעברית"}</button>
+      <button class="btn sm" data-nmed="${c.phone}" title="עריכת השם בעברית">✏️</button></div>`;
+  return `<div class="enm need">
+      <span>✍️ <b>השם באנגלית</b> <span class="mute">· ההודעות יוצאות כך עד שמחליפים${g ? "" : " · אין הצעה, צריך לכתוב"}</span></span>
+      <span class="enmf"><input id="nmIn" dir="rtl" maxlength="60" placeholder="השם בעברית" value="${esc(g)}"><button class="btn sm pri" data-nmsave="${c.phone}">💾 שמור והחלף לעברית</button>${c.name_he ? `<button class="btn sm" data-nmed="${c.phone}">ביטול</button>` : ""}</span></div>`;
+}
+const NMED = {};   // phones whose Hebrew name is being edited right now
+async function setNameHe(phone, name, use){
+  const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
+  if (name !== null && !/[\u05D0-\u05EA]/.test(name)) { toast("צריך לכתוב את השם באותיות עבריות"); return; }
+  const { error } = await SB.rpc("cms_set_name_he", { p_phone: phone, p_name: name, p_use: use });
+  if (error) { toast("לא נשמר: " + error.message); return; }
+  if (name !== null) c.name_he = name.trim() || null;
+  c.name_use_he = use && !!c.name_he; c.name_by = ME || ""; c.name_at = new Date().toISOString(); delete NMED[phone];
+  rerenderOpen();
+  toast(c.name_use_he ? `✍️ ההודעות ייצאו עם השם "${CMS_T.nm(c)}"` : `↩️ ההודעות ייצאו עם השם המקורי "${c.first_name || c.name}"`, () => setNameHe(phone, null, !use));
+  load(true);
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-nmsave]"), u = e.target.closest("[data-nmuse]"), d = e.target.closest("[data-nmed]");
+  if (s) { const v = (document.getElementById("nmIn") || {}).value || ""; if (!v.trim()) { toast("כתבו את השם בעברית"); return; } setNameHe(s.dataset.nmsave, v.trim(), true); }
+  else if (u) setNameHe(u.dataset.nmuse, null, u.dataset.on === "1");
+  else if (d) { NMED[d.dataset.nmed] ? delete NMED[d.dataset.nmed] : NMED[d.dataset.nmed] = 1; rerenderOpen(); }
 });
 
 // ---------- the 📥 page: one line per customer (all their replies together), filters + search on top, details on the side ----------
@@ -2362,7 +2483,6 @@ function waKit(c){
   const n = L.filter(([t]) => { const k = Object.keys(RK).find(x => RK[x][1] && t.startsWith(RK[x][1])); return k && U[k]; }).length;
   return `<h3>תשובות מוכנות לוואטסאפ <span class="mute" style="font-weight:normal">· ${n} מתוך ${L.length} כבר נשלחו ללקוח הזה</span></h3>
     <div class="hint">"📲 פתח בוואטסאפ" פותח את הצ'אט עם התשובה. שולחים, ולוחצים "✓ סמן שנשלחה". הסימון נשמר ללקוח הזה ונראה לכל מי שעובד על התיק. לא משנה סטטוס או טיימר.</div>
-    ${link ? `<div class="btns" style="margin:6px 0 10px"><button class="btn sm" data-copy="${esc(link)}">🔗 העתק קישור תשלום</button></div>` : ""}
     ${L.map(([t, b, img]) => { const k = Object.keys(RK).find(x => RK[x][1] && t.startsWith(RK[x][1])), u = k && U[k];
       return `<details class="msg${u ? " used" : ""}"><summary>${u ? "✓ " : ""}${esc(t)}${u ? ` <span class="chip ok">נשלחה ${new Date(u.at).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit" })}</span>` : ""}</summary>
         ${img ? `<img class="shot" src="${img}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${img}"><button class="btn sm" data-img="${img}">העתק תמונה</button>` : ""}<pre>${esc(b)}</pre>
@@ -2370,6 +2490,20 @@ function waKit(c){
         ${k ? `<button class="btn sm ${u ? "" : "p"}" data-used="${k}" data-on="${u ? 0 : 1}" data-title="${esc(t)}">${u ? "↩ בטל סימון" : "✓ סמן שנשלחה"}</button>` : ""}</div></details>`; }).join("")}`;
 }
 const hm = iso => new Date(iso).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+// 📦 shipping stage of a case (09.12.2026): the "weakest" shipment decides. 1 נמסרה · 2 נמסרה לנקודת האיסוף · 3 נשלחה (no delivery info) · 0 none
+const shipStage = st => { st = String(st || ""); return /^נשלח/.test(st) ? 3 : /איסוף/.test(st) ? 2 : /^נמסר/.test(st) ? 1 : 0; };
+const SHN = { 0: "אין מידע משלוח", 1: "נמסרה", 2: "נמסרה לנקודת האיסוף", 3: "נשלחה · אין מידע מסירה" };
+const SHIPS = c => [...new Map((c.orders || []).flatMap(o => (o.shipments || []).map(s => [s.tracking, [o, s]]))).values()];   // one per tracking number
+const caseShip = c => { const sh = SHIPS(c); return { k: sh.length ? Math.max(...sh.map(([, s]) => shipStage(s.status))) : 0, sh }; };
+const sinceDMY = d => { const m = String(d || "").match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/); return m ? Math.max(0, Math.floor((Date.now() - new Date(+m[3], m[2] - 1, +m[1])) / 864e5)) : null; };
+function shipBar(c){
+  const { k, sh } = caseShip(c); if (!sh.length) return `<div class="shipb s0"><div class="sb1"><span class="sbk">📦 ${SHN[0]}</span></div></div>`;
+  const [, s] = sh.find(([, x]) => shipStage(x.status) === k) || sh[0], days = k === 2 ? sinceDMY(s.date) : null;
+  return `<div class="shipb s${k}"><div class="sb1"><span class="sbk">📦 ${esc(SHN[k] || s.status)}</span>${days != null ? `<span class="sbd">מחכה בנקודה ${days} ימים</span>` : ""}</div>
+    <div class="sb2">${esc(s.carrier)} · <span class="tn">${esc(s.tracking)}</span>${s.date ? ` · ${esc(s.date)}` : ""}${sh.length > 1 ? ` · ועוד ${sh.length - 1}` : ""}</div>
+    <div class="sb3"><button class="btn sm" data-copy="${esc(s.tracking)}">📋 מעקב</button>${s.tracking_url ? `<a class="btn sm" href="${esc(s.tracking_url)}" target="_blank" rel="noopener">🔎 17track</a>` : ""}</div></div>`;
+}
+let EPT = "rep";                                                  // which tab of the case panel is open (ready replies / history / orders)
 function openEmail(phone, flow){
   const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
   const F = flow === "sms" || flow === "email" || flow === "wa" ? flow : EF, OF = F === "email" ? "sms" : "email", isE = F === "email";
@@ -2378,68 +2512,89 @@ function openEmail(phone, flow){
   const ev = CEV.filter(e => e.phone === phone && evIn(e, F)).sort((a, b) => b.at.localeCompare(a.at));
   const st = t.status || "חדש", cur = ESTAT.indexOf(st), ot = CMS_SEND.track(c, MSGS, new Date(), OF);
   const sentStage = s => { const g = mine.filter(m => !R2M(m) && m.stage === s && m.status !== "failed"); return g.length ? g : null; };
+  // ---- redesigned panel (09.12.2026): who + money + shipping on top, one channel switch, the next step, a compact stage track,
+  // ---- then tabs (ready replies · history · orders). Same data-* hooks as before, so every button keeps its handler.
+  const stepper = (round, tt, names) => `<div class="etr">${[1, 2, 3, 4].map(s => {
+      const g = mine.filter(m => (round === 2 ? R2M(m) : !R2M(m)) && m.stage === s && m.status !== "failed"), e = g[0];
+      const isNx = tt.next === s && !tt.closed && !tt.waiting;
+      const sub = g.length ? `${hm(g[g.length - 1].at)} · ${DLV(e && e.status, e)}`
+        : isNx ? (round === 1 && s === 1 ? "ממתין ללחיצה" : tt.blocked ? "⏱ " + esc(tt.blocked) : "⏱ " + esc(tt.sendAtText || "אוטומטי"))
+        : tt.closed || tt.waiting || tt.talking ? "לא יישלח" : "⏱ אוטומטי";
+      const tag = round === 2 ? "div" : "button";
+      return `<${tag} class="ets ${g.length ? "done" : isNx ? "nx" : ""}" ${round === 2 ? "" : `data-es="${s}"`} title="${g.length ? "תצוגה" : "תצוגה ושליחה"}${e && e.due ? " · מועד ללקוח " + esc(e.due) : ""}">
+        <span class="etn">${g.length ? "✓" : s}</span><span class="ett">${esc(names[s])}</span><span class="etd">${sub}</span></${tag}>`; }).join("")}</div>`;
+  const resends = [1, 2, 3, 4].map(s => mine.some(m => !R2M(m) && m.stage === s && m.status !== "failed") ? RSB(phone, s, F) : "").join("");
   const t2 = isE ? CMS_SEND.track(c, MSGS, new Date(), "r2") : null;
-  const r2Box = !t2 || (!t2.eligible && !t2.count) ? "" : `<h3>סבב 2 · מייל בלבד ${SW.email_r2 ? "" : `<span class="chip">כבוי במתג</span>`}</h3>
-      <div class="stg">${[1, 2, 3, 4].map(s => { const g = mine.filter(m => R2M(m) && m.stage === s && m.status !== "failed"), e = g[0];
-        return `<div class="sr ${g.length ? "done" : t2.next === s && !t2.closed && !t2.waiting ? "nx" : ""}"><b>${g.length ? "✓" : s}</b><div class="sx"><div>סבב 2 · שלב ${s} · ${CMS_SEND.R2.names[s]}</div>
-          <div class="mute">${g.length ? `נשלח ${hm(g[g.length - 1].at)} · ${DLV(e && e.status, e)} ${esc(MST[e.status] ? MST[e.status][0] : "")} · מועד ללקוח ${esc(e.due || "")}`
-            : t2.next === s ? (t2.blocked ? "⏱ " + t2.blocked : "⏱ אוטומטי · " + t2.sendAtText) : t2.closed || t2.waiting || t2.talking ? "לא יישלח" : "⏱ אוטומטי"}</div></div></div>`; }).join("")}</div>`;
+  const r2Box = !t2 || (!t2.eligible && !t2.count) ? "" : `<div class="esec"><div class="esh">סבב 2 · מייל בלבד ${SW.email_r2 ? "" : `<span class="chip">כבוי במתג</span>`}</div>${stepper(2, t2, CMS_SEND.R2.names)}</div>`;
   const card = (cls, what, more) => `<div class="nextc ${cls}"><div class="lbl">הצעד הבא</div><div class="what">${what}</div>${more || ""}</div>`;
   const nx = t.closed ? card("calm", isPaid(c) ? "✓ שולם ואומת ב-Stripe" : `התיק סגור בזרימת ${FNM[F]}`)
     : t.waiting ? card("calm", `${esc(st)}: לא שולחים שלב הבא עד שמתבהר`)
-    : t.talking ? card("", "בתהליך מול הלקוח", `<div class="mute">השלב הבא לא נשלח לבד. כשהשיחה נגמרת, לשנות סטטוס או לשלוח את השלב הבא מהרשימה למטה.</div>`)
+    : t.talking ? card("", "בתהליך מול הלקוח", `<div class="mute">השלב הבא לא נשלח לבד. כשהשיחה נגמרת, לשנות סטטוס או לשלוח את השלב הבא.</div>`)
     : !t.next ? card("calm", "כל 4 השלבים נשלחו")
     : t.blocked ? card("", `שלב ${t.next} · ${CMS_T.NAMES[t.next]}: ${t.blocked}`)
     : t.manualDue ? card("hot", "לשלוח עכשיו: שלב 1 · פנייה ראשונה",
-        `<div class="mute">אחרי השליחה, שלבים 2–4 יישלחו אוטומטית לפי הימים (א׳–ה׳, 08:00–20:00).</div><div class="btns" style="margin:8px 0 0"><button class="btn send big" data-es="1">${FNM[F]} · תצוגה ושליחה</button></div>`)
-    : card("auto", `⏱ יישלח אוטומטית: שלב ${t.next} · ${CMS_T.NAMES[t.next]}`,
-        `<div class="mute">${t.sendAtText}. אין צורך ללחוץ. כדי לעצור: לשנות סטטוס ל"בתהליך" או "בבדיקה/המתנה".</div><div class="btns" style="margin:8px 0 0"><button class="btn sm" data-es="${t.next}">תצוגה (אפשר לשלוח עכשיו במקום לחכות)</button></div>`);
+        `<div class="mute">אחרי השליחה, שלבים 2–4 יוצאים לבד לפי הימים (א׳–ה׳, 08:00–20:00).</div><div class="btns" style="margin:8px 0 0"><button class="btn send big" data-es="1">${FNM[F]} · תצוגה ושליחה</button></div>`)
+    : card("auto", `⏱ יישלח לבד: שלב ${t.next} · ${CMS_T.NAMES[t.next]}`,
+        `<div class="mute">${t.sendAtText}. אין צורך ללחוץ.</div><div class="btns" style="margin:8px 0 0"><button class="btn sm" data-es="${t.next}">תצוגה (אפשר לשלוח עכשיו)</button></div>`);
+  // ready replies per channel
+  const repPane = F === "wa" ? waKit(c) : isE ? (() => {
+      const tgt = REPLIES.filter(r => r.phone === c.phone && !r.replied_at && r.msg_id && r.from_email).sort((a, b) => b.at.localeCompare(a.at))[0];
+      return `<div class="hint">${tgt ? "יש פנייה נכנסת מהלקוח: אפשר לשלוח תשובה מכאן, בתוך אותה שיחה במייל (הנוסח נעול לנוסח של יאיר). לא משנה סטטוס או טיימר."
+          : "אין פנייה נכנסת לשרשר אליה: מעתיקים את התשובה ומשיבים ב-Gmail."}</div>
+      ${emailReplies(c).map(([tt, b, img]) => { const rk = Object.keys(RK).find(k => RK[k][1] && tt.startsWith(RK[k][1]));
+        return `<details class="msg"><summary>${esc(tt)}</summary>${img ? `<img class="shot" src="${img}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${img}"><button class="btn sm" data-img="${img}">העתק תמונה</button>` : ""}<pre>${esc(b)}</pre>
+        <div class="btns" style="margin:0">${tgt && rk && SW.email ? `<button class="btn sm send" data-dsend="${tgt.id}" data-dkind="${rk}">✉️ שלח תשובה במייל</button>` : ""}<button class="btn sm" data-copy="${esc(b)}">📋 העתק תשובה</button></div></details>`; }).join("")}`; })()
+    : `<p class="mute">ל-SMS אין תשובות: הוא חד-כיווני. תשובות מוכנות נמצאות במייל ובוואטסאפ.</p>`;
+  const nRep = F === "sms" ? 0 : F === "wa" ? CMS_REPLIES.list(c, "wa").length : emailReplies(c).length;
+  // one timeline: what we sent + what happened, newest first
+  // a send writes a message AND a status event: show them as one line (the status rides on the message)
+  const near = (a, b) => Math.abs(new Date(a) - new Date(b)) < 10 * 6e4;
+  const folded = new Set(), stOf = {};
+  mine.forEach(m => { const e = ev.find(x => !folded.has(x) && x.status && near(x.at, m.at) && new RegExp("שלב " + m.stage + " נשלח").test(String(x.note || ""))); if (e) { folded.add(e); stOf[m.id || m.at + m.stage] = e.status; } });
+  const hist = [...mine.map(m => ({ at: m.at, h: `<div class="eti m"><span class="etw">${hm(m.at)}</span><div><b>${CH[m.channel]} ${R2M(m) ? "סבב 2 · " : ""}שלב ${m.stage}</b> · ${esc(SNM(m))} <span class="chip ${MST[m.status][1]} st">${MST[m.status][0]}</span>${stOf[m.id || m.at + m.stage] ? ` <span class="mute">→ ${esc(stOf[m.id || m.at + m.stage])}</span>` : ""}
+        <div class="mute">${esc(m.channel === "sms" ? local(m.to) : m.to)}</div>${WHY(m) ? `<div class="er" title="${esc(m.error || "")}">${esc(WHY(m))}</div>` : ""}</div></div>` })),
+    ...ev.filter(e => !folded.has(e)).map(e => ({ at: e.at, h: `<div class="eti"><span class="etw">${hm(e.at)}</span><div>${e.status ? `<b>${esc(e.status)}</b>` : ""}${e.note ? `<div class="mute">${esc(noteTxt(e.note))}</div>` : ""}</div></div>` }))]
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const ordPane = `${(c.orders || []).map(o => `<div class="order"><b>${esc(o.order)}</b> · ${esc(o.order_date)} · ${esc(o.amount)}<br><span class="mute">${esc(o.products)}</span>
+      ${(o.shipments || []).map(s => `<br><span class="sdot s${shipStage(s.status)}"></span>${esc(s.carrier)} ${esc(s.tracking)} · <b>${esc(s.status)}</b>${s.date ? " · " + esc(s.date) : ""}`).join("")}</div>`).join("")}
+      <div class="mute" style="font-size:13px">📍 ${esc(c.address || "")}</div>`;
+  const link = c.short_link || c.payment_link, stopped = isStopped(c), cs = isCS(c), paid = isPaid(c);
+  const tabs = [["rep", "תשובות מוכנות", nRep], ["hist", "היסטוריה", hist.length], ["ord", "הזמנות", (c.orders || []).length]];
+  if (!tabs.some(x => x[0] === EPT)) EPT = "rep";
   $("#epb").innerHTML = `
-    <div class="dhead">
-      <button class="btn sm" id="epx">✕ סגירה</button>
-      <div class="fsw">${["email", "sms", "wa"].map(f => `<button class="${f === F ? "on" : ""}" data-fl="${f}">${FNM[f]} <span class="mute">${esc(flowSt(c, f))}</span></button>`).join("")}</div>
-      <h2>${esc(c.name)} ${echip(st)}</h2>
-      <div class="meta"><b>${esc(c.total)}</b><span>${esc(c.case_type)}</span><span class="ph">${esc(local(c.phone))}</span><span>${c.email ? esc(c.email) : `<span class="wn">אין מייל</span>`}</span></div>
-      <div class="qc"><button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>${c.email ? `<button class="btn sm" data-copy="${esc(c.email)}">📋 העתק מייל</button>` : ""}</div>
-      ${stopBox(c)}${csBox(c)}
-      ${phaseLine(t)}
-      <div class="wahint">${FNM[OF]}: <b>${esc(ot.status)}</b>${ot.stage ? ` (שלב ${ot.stage})` : ""} · כל זרימה נפרדת, לא משתנה מכאן</div>
+    <div class="dhead ep2">
+      <div class="eh1">
+        <div class="eid"><h2>${esc(c.name)}</h2>
+          <div class="esub"><span>${esc(c.case_type)}</span><span class="ph">${esc(local(c.phone))}<button class="ic" data-copy="${esc(local(c.phone))}" title="העתק טלפון">📋</button></span>${c.email ? `<span>${esc(c.email)}<button class="ic" data-copy="${esc(c.email)}" title="העתק מייל">📋</button></span>` : `<span class="wn">אין מייל</span>`}</div></div>
+        <div class="eamt ${paid ? "ok" : ""}"><b>${esc(c.total)}</b><span>${paid ? "✓ שולם" : "פתוח"}</span></div>
+        <button class="btn sm ic2" id="epx" title="סגירה">✕</button>
+      </div>
+      ${nameRow(c)}
+      ${shipBar(c)}
+      <div class="fsw">${["email", "sms", "wa"].map(f => `<button class="${f === F ? "on" : ""}" data-fl="${f}">${FNM[f]}<span class="mute">${esc(flowSt(c, f))}</span></button>`).join("")}</div>
     </div>
     <div class="dbody">
+      ${stopped || cs ? `<div class="eflags">${stopped ? `<span class="chip bad">🔕 הודעות עתידיות כבויות</span>` : ""}${cs ? `<span class="chip csf">📞 הועבר לשירות לקוחות${c.cs_forwarded_by ? " · " + esc(c.cs_forwarded_by) : ""}</span>` : ""}</div>` : ""}
       ${nx}
-      <h3>סטטוס ${FNM[F]}</h3>
-      <div class="steps">${ESTAT.map((s, i) => `<button class="btn ${s === st ? "p" : i < cur ? "past" : ""}" data-est="${s}">${s}</button>`).join("")}</div>
-      <div class="hint">הסטטוס של זרימת ${FNM[F]} בלבד. שליחת שלב מעדכנת אותו לבד, ואפשר גם לשנות ידנית.${F === "sms" && !c.sms_status ? " (עדיין לפי המייל, מתיק מלפני הפיצול)" : ""}</div>
-      <h3>4 השלבים</h3>
-      <div class="stg">${[1, 2, 3, 4].map(s => { const g = sentStage(s), e = g && g[0];
-        return `<div class="sr ${g ? "done" : t.next === s && !t.closed && !t.waiting ? "nx" : ""}"><b>${g ? "✓" : s}</b><div class="sx"><div>שלב ${s} · ${CMS_T.NAMES[s]}</div>
-          <div class="mute">${g ? `נשלח ${hm(g[g.length - 1].at)} · ${DLV(e && e.status, e)} ${esc(MST[e.status] ? MST[e.status][0] : "")} · מועד ללקוח ${esc(g[0].due || "")}`
-            : t.next === s ? (s === 1 ? "ממתין לשליחה ידנית" : t.blocked ? "⏱ " + t.blocked : "⏱ אוטומטי · " + t.sendAtText) : s > 1 ? "⏱ אוטומטי" : "עוד לא"}</div></div>
-          ${g ? RSB(phone, s, F) : ""}<button class="btn sm" data-es="${s}">${g ? "תצוגה" : "תצוגה ושליחה"}</button></div>`; }).join("")}</div>
+      <div class="esec"><div class="esh">${isE ? "סבב 1 · " : ""}4 השלבים · ${FNM[F]}</div>${stepper(1, t, CMS_T.NAMES)}${resends ? `<div class="btns ers">${resends}</div>` : ""}</div>
       ${r2Box}
-      ${F === "wa" ? waKit(c) : ""}
-      ${isE ? `<h3>תשובות מוכנות למייל</h3>
-      ${(() => {
-        const tgt = REPLIES.filter(r => r.phone === c.phone && !r.replied_at && r.msg_id && r.from_email).sort((a, b) => b.at.localeCompare(a.at))[0];   // latest incoming email to thread into
-        const hint = tgt ? `יש פנייה נכנסת מהלקוח — אפשר לשלוח תשובה ישירות מכאן, בתוך אותה שיחה במייל (הטקסט נעול לנוסח של יאיר). לא משנה סטטוס או טיימר.`
-          : `אין פנייה נכנסת מהלקוח לשרשר אליה — אפשר להעתיק את התשובה ולהשיב ב-Gmail.`;
-        return `<div class="hint">${hint}</div>
-      ${c.email ? `<div class="btns" style="margin:6px 0 10px"><a class="btn sm" href="${GMAIL(c.email)}" target="_blank">📬 פתח את ההתכתבות ב-Gmail</a></div>` : ""}
-      ${emailReplies(c).map(([t, b, img]) => { const rk = Object.keys(RK).find(k => RK[k][1] && t.startsWith(RK[k][1]));
-        return `<details class="msg"><summary>${esc(t)}</summary>${img ? `<img class="shot" src="${img}" alt="התמונה לצירוף" crossorigin="anonymous" data-zoom="${img}"><button class="btn sm" data-img="${img}">העתק תמונה</button>` : ""}<pre>${esc(b)}</pre>
-        <div class="btns" style="margin:0">${tgt && rk && SW.email ? `<button class="btn sm send" data-dsend="${tgt.id}" data-dkind="${rk}">✉️ שלח תשובה במייל</button>` : ""}<button class="btn sm" data-copy="${esc(b)}">📋 העתק תשובה</button></div></details>`; }).join("")}`;
-      })()}` : ""}
-      <h3>${isE ? "מיילים" : F === "wa" ? "הודעות וואטסאפ" : "SMS"} שנשלחו</h3>
-      <div class="mlog">${mine.map(m => `<div class="m"><b>${CH[m.channel]}</b> ${R2M(m) ? "סבב 2 · " : ""}שלב ${m.stage} · ${esc(SNM(m))}
-        <span class="mute">${hm(m.at)} · ${esc(m.channel === "sms" ? local(m.to) : m.to)}</span>
-        <span class="chip ${MST[m.status][1]} st">${MST[m.status][0]}</span>${WHY(m) ? `<div class="er" style="width:100%" title="${esc(m.error || "")}">${esc(WHY(m))}</div>` : ""}</div>`).join("") || `<p class="mute">עוד לא נשלחו ${isE ? "מיילים" : "SMS"} לתיק הזה.</p>`}</div>
-      <h3>היסטוריית ${FNM[F]}</h3>
-      ${ev.map(e => `<div class="ev">${e.status ? `<b>${esc(e.status)}</b> · ` : ""}${new Date(e.at).toLocaleString("he-IL")}${e.note ? "\n" + esc(noteTxt(e.note)) : ""}</div>`).join("") || `<p class="mute">אין עדיין.</p>`}
-      <h3>הזמנות ומשלוחים</h3>
-      ${(c.orders || []).map(o => `<div class="order"><b>${esc(o.order)}</b> · ${esc(o.order_date)} · ${esc(o.amount)}<br><span class="mute">${esc(o.products)}</span>
-        ${o.shipments.map(s => `<br>${esc(s.carrier)} ${esc(s.tracking)} · <b>${esc(s.status)}</b>${s.date ? " · " + esc(s.date) : ""}`).join("")}</div>`).join("")}
-      <div class="mute" style="font-size:13px">📍 ${esc(c.address || "")}</div>
+      <div class="ebar">
+        <details class="estm"><summary>סטטוס: ${echip(st)} ▾</summary>
+          <div class="steps">${ESTAT.map((s, i) => `<button class="btn ${s === st ? "p" : i < cur ? "past" : ""}" data-est="${s}">${s}</button>`).join("")}</div>
+          <div class="hint">הסטטוס של ${FNM[F]} בלבד. שליחת שלב מעדכנת אותו לבד.${F === "sms" && !c.sms_status ? " (עדיין לפי המייל, מתיק מלפני הפיצול)" : ""}</div></details>
+        <button class="btn sm ${stopped ? "on" : ""}" data-mstop="${c.phone}" data-on="${stopped ? 0 : 1}" title="${stopped ? "החזרת ההודעות האוטומטיות" : "הטיימר לא ישלח ללקוח הזה מייל או SMS"}">${stopped ? "🔔 החזר הודעות" : "🔕 עצור הודעות"}</button>
+        <button class="btn sm ${cs ? "on" : ""}" data-csf="${c.phone}" data-on="${cs ? 0 : 1}" title="סימון בלבד: הגבייה ממשיכה כרגיל">${cs ? "↩️ בטל שירות לקוחות" : "📞 הועבר לשירות"}</button>
+        ${link ? `<button class="btn sm" data-copy="${esc(link)}">🔗 קישור תשלום</button>` : ""}
+        ${isE && c.email ? `<a class="btn sm" href="${GMAIL(c.email)}" target="_blank">📬 Gmail</a>` : ""}
+      </div>
+      <div class="ptabs">${tabs.map(([k, tt, n]) => `<button class="ptab ${EPT === k ? "on" : ""}" data-ept="${k}">${tt}${n ? `<span class="cnt">${n}</span>` : ""}</button>`).join("")}</div>
+      <div class="pane ${EPT === "rep" ? "" : "hide"}" data-epp="rep">${repPane}</div>
+      <div class="pane ${EPT === "hist" ? "" : "hide"}" data-epp="hist"><div class="etl">${hist.map(x => x.h).join("") || `<p class="mute">עוד אין היסטוריה ב${FNM[F]}.</p>`}</div></div>
+      <div class="pane ${EPT === "ord" ? "" : "hide"}" data-epp="ord">${ordPane}</div>
     </div>`;
+  $("#epb").querySelectorAll("[data-ept]").forEach(b => b.onclick = () => { EPT = b.dataset.ept;
+    $("#epb").querySelectorAll("[data-ept]").forEach(x => x.classList.toggle("on", x === b));
+    $("#epb").querySelectorAll("[data-epp]").forEach(p => p.classList.toggle("hide", p.dataset.epp !== EPT)); });
   $("#ep").classList.remove("hide");
   $("#epx").onclick = closeEmail;
   $("#epb").querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast("הועתק"); });
@@ -2978,7 +3133,7 @@ new MutationObserver(() => document.querySelectorAll(".steps .btn.p").forEach(b 
 
 // ---------- 👥 customers: customer details only, grouped by the day they came in ----------
 // "Came in" = created_at when the server has it, otherwise the dispute date (latest). No flow statuses here.
-let CF = { q: "", r: ({ "7": "w", "30": "m", "90": "" })[ls("custR")] ?? (["1", "w", "m", "c", ""].includes(ls("custR")) ? ls("custR") : "m"), f: ls("custF") || "", t: ls("custT") || "", open: null, hf: "", pf: ["", "paid", "open"].includes(ls("custPF")) ? ls("custPF") : "" };
+let CF = { q: "", r: ({ "7": "w", "30": "m", "90": "" })[ls("custR")] ?? (["1", "w", "m", "c", ""].includes(ls("custR")) ? ls("custR") : "m"), f: ls("custF") || "", t: ls("custT") || "", open: null, hf: "", pf: ["", "paid", "open"].includes(ls("custPF")) ? ls("custPF") : "", sh: +ls("custSH") || 0, so: ls("custSO") === "prio" ? "prio" : "day" };
 // paid = verified in Stripe (the same rule that takes a case off the desk). Payments are in shekels, case amounts in agorot.
 const paidC = c => isPaid(c) || String(c.status).startsWith("שולם");
 function payInfo(c){
@@ -3003,7 +3158,23 @@ function timeline(c){
     <div class="tli">${items.map(x => `<div class="ti ${x.f} ${x.bad ? "bad" : ""}"><span class="tg">${x.tag}</span><div><b>${esc(x.what)}</b>${x.note ? `<div class="mute">${esc(x.note)}</div>` : ""}</div>
       <span class="mute">${new Date(x.at).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" })}</span></div>`).join("") || `<p class="mute">עוד לא נשלחו הודעות ללקוח הזה.</p>`}</div>`;
 }
-const VARL = { sent: "נשלח", delivered: "נשלח ונמסר", fraud: "בעל כרטיס אחר" };
+const VARL = { sent: "נשלח", shipped: "נשלח", delivered: "נשלח ונמסר", fraud: "בעל כרטיס אחר" };   // live data says "shipped"
+// 🎯 priority (09.12.2026, from the real numbers): chance by shipping stage (WhatsApp 7-day pay rate 36/24/13%) × freshness × amount,
+// + a boost for 15–30 days at a pickup point (before the parcel goes back). Paid = 0.
+const PRS = { 0: .2, 1: .36, 2: .24, 3: .13 };
+function prio(c){
+  if (paidC(c)) return 0;
+  const { k, sh } = caseShip(c), d = Math.floor((Date.now() - new Date(cameIn(c))) / 864e5);
+  const pk = k === 2 ? sinceDMY((sh.find(([, s]) => shipStage(s.status) === 2) || [, {}])[1].date) : null;
+  return PRS[k] * (d <= 14 ? 1.4 : d <= 30 ? 1 : .6) * (c.amount / 100) * (pk != null && pk >= 15 && pk <= 30 ? 1.2 : 1);
+}
+const prioLvl = v => v >= 60 ? ["hi", "🟩 גבוהה"] : v >= 25 ? ["md", "🟦 בינונית"] : v > 0 ? ["lo", "🟨 נמוכה"] : ["", "—"];
+const SHS = { 1: "נמסרה", 2: "איסוף", 3: "נשלחה" };
+function shipChip(c){
+  const { k, sh } = caseShip(c); if (!k) return "";
+  const pk = k === 2 ? sinceDMY((sh.find(([, s]) => shipStage(s.status) === 2) || [, {}])[1].date) : null;
+  return `<span class="kd shk s${k}"><span class="sdot s${k}"></span>${SHS[k]}${pk != null ? ` · ${pk} ימים` : ""}</span>`;
+}
 const cameIn = c => c.created_at || c.latest;
 function dayTitle(k){
   const t = jday(Date.now()), y = jday(Date.now() - 864e5);
@@ -3022,8 +3193,13 @@ function customers(){
   const nPaid = inRange.filter(paidC).length, nOpen = inRange.length - nPaid;
   const nCS = inRange.filter(isCS).length;
   if (CF.pf === "cs" && !nCS) { CF.pf = ""; ls("custPF", ""); }   // the last forwarded customer was un-marked: don't leave an empty filtered page
-  const list = inRange.filter(c => !CF.pf ? true : CF.pf === "cs" ? isCS(c) : (PD ? paidC(c) : !paidC(c))).sort((a, b) => when(b).localeCompare(when(a)));
-  const days = {}; list.forEach(c => (days[jday(when(c))] = days[jday(when(c))] || []).push(c));
+  const nNm = inRange.filter(c => needHe(c) && !paidC(c)).length;
+  if (CF.pf === "nm" && !nNm) CF.pf = "";
+  const byPf = inRange.filter(c => !CF.pf ? true : CF.pf === "cs" ? isCS(c) : CF.pf === "nm" ? needHe(c) && !paidC(c) : (PD ? paidC(c) : !paidC(c)));
+  const shN = k => byPf.filter(c => !k || caseShip(c).k === k), shOpen = cs => cs.filter(c => !paidC(c)).reduce((t, c) => t + c.amount / 100, 0);
+  const PRI = CF.so === "prio" && !PD;
+  const list = byPf.filter(c => !CF.sh || caseShip(c).k === CF.sh).sort((a, b) => PRI ? prio(b) - prio(a) : when(b).localeCompare(when(a)));
+  const days = {}; (PRI ? [] : list).forEach(c => (days[jday(when(c))] = days[jday(when(c))] || []).push(c));
   const keys = Object.keys(days).sort().reverse();
   const today = (days[jday(Date.now())] || []).length;
   const tm = iso => new Date(iso).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
@@ -3033,38 +3209,42 @@ function customers(){
       ${pi.ps.map(p => `<div class="mute">${new Date(p.paid_at).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${ils(p.amount)}${Number(p.refunded) ? ` · הוחזר ${ils(p.refunded)}` : ""}</div>`).join("")}</div>`; };
   const amt = c => { const pi = payInfo(c);
     return paidC(c) ? ` <span class="chip ok">✓ שולם${PD && pi.net ? " " + ils(pi.net) : ""}</span>` : pi.net > 0 ? ` <span class="chip part">שולם חלקית ${ils(pi.net)}</span>` : ""; };
-  const row = c => `<div class="cu ${CF.open === c.phone ? "op" : ""}" data-cu="${c.phone}">
+  const row = c => `<div class="cu s${caseShip(c).k} ${CF.open === c.phone ? "op" : ""}" data-cu="${c.phone}">
       <div class="cu1">
-        <span class="ct">${tm(when(c))}</span>
-        <div class="cn"><b>${esc(c.name)}</b><span class="mute">${esc(c.case_type || "")}${c.kind === "sub" ? " · מנוי" : ""}</span>${isCS(c) ? `<span class="kd kd-csf">📞 שירות לקוחות</span>` : ""}</div>
+        <span class="ct">${PRI ? `<span class="pr ${prioLvl(prio(c))[0]}" title="ציון עדיפות">${Math.round(prio(c))}</span>` : tm(when(c))}</span>
+        <div class="cn"><b>${esc(c.name)}</b><span class="mute">${esc(c.case_type || "")}${c.kind === "sub" ? " · מנוי" : ""}</span>${shipChip(c)}${needHe(c) ? `<span class="kd nmk">✍️ שם באנגלית</span>` : CMS_T.heOn(c) ? `<span class="kd nmk ok">✍️ ${esc(c.name_he)}</span>` : ""}${isCS(c) ? `<span class="kd kd-csf">📞 שירות לקוחות</span>` : ""}</div>
         <span class="cph" dir="ltr">${esc(local(c.phone))}</span>
         <span class="cem">${c.email ? esc(c.email) : `<span class="wn">אין מייל</span>`}</span>
         <span class="cor">${esc(c.orders_label || "")}</span>
         <b class="cam">${esc(c.total)}${amt(c)}</b>
       </div>
       ${CF.open === c.phone ? `<div class="cu2">
+        <div class="cship">${shipBar(c)}</div>
+        <div><span class="k">עדיפות</span>${prioLvl(prio(c))[1]}${prio(c) ? ` <span class="mute">· ציון ${Math.round(prio(c))}</span>` : ""}</div>
         <div><span class="k">כתובת</span>${esc(c.address || "")}</div>
         <div><span class="k">סוג תיק</span>${esc(VARL[c.variant] || c.variant || "")}</div>
         <div><span class="k">נכנס</span>${new Date(cameIn(c)).toLocaleString("he-IL")}</div>
         ${payBox(c)}
-        <div class="qc"><button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>${c.email ? `<button class="btn sm" data-copy="${esc(c.email)}">📋 העתק מייל</button>` : ""}${c.payment_link ? `<button class="btn sm" data-copy="${esc(c.payment_link)}">🔗 העתק קישור תשלום</button>` : ""}</div>
-        ${csBox(c)}
+        <div class="qc"><button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>${c.email ? `<button class="btn sm" data-copy="${esc(c.email)}">📋 העתק מייל</button>` : ""}${c.payment_link ? `<button class="btn sm" data-copy="${esc(c.payment_link)}">🔗 העתק קישור תשלום</button>` : ""}<button class="btn sm ${isCS(c) ? "on" : ""}" data-csf="${c.phone}" data-on="${isCS(c) ? 0 : 1}" title="סימון בלבד: הגבייה ממשיכה כרגיל">${isCS(c) ? "↩️ בטל שירות לקוחות" : "📞 הועבר לשירות לקוחות"}</button></div>
         ${(c.orders || []).map(o => `<div class="order"><b>${esc(o.order)}</b> · ${esc(o.order_date)} · ${esc(o.amount)}<br><span class="mute">${esc(o.products)}</span>
-          ${o.shipments.map(s => `<br>${esc(s.carrier)} <span dir="ltr">${esc(s.tracking)}</span> · <b>${esc(s.status)}</b>${s.date ? " · " + esc(s.date) : ""}`).join("")}</div>`).join("")}
+          ${(o.shipments || []).map(s => `<br><span class="sdot s${shipStage(s.status)}"></span>${esc(s.carrier)} <span dir="ltr">${esc(s.tracking)}</span> · <b>${esc(s.status)}</b>${s.date ? " · " + esc(s.date) : ""}`).join("")}</div>`).join("")}
         <div class="tl2">${timeline(c)}</div>
       </div>` : ""}
     </div>`;
   $("#vCust").innerHTML = `
-    <div class="sumh"><h2>👥 לקוחות</h2><span class="mute">${list.length} לקוחות · ${keys.length} ימים${today ? ` · <b class="okk">${PD ? `💰 ${today} שילמו היום` : `🆕 ${today} נכנסו היום`}</b>` : ""}${PD ? ` · נגבה ${ils(dsum(list))}` : ""}</span><span class="sp"></span>
-      <div class="pfs" id="cpf">${[["", "👥 כולם", inRange.length, ""], ["paid", "✓ שילמו", nPaid, "pd"], ["open", "⏳ לא שילמו", nOpen, "op"], ...(nCS ? [["cs", "📞 בשירות לקוחות", nCS, "csf"]] : [])].map(([k, t, n, cl]) =>
+    <div class="sumh"><h2>👥 לקוחות</h2><span class="mute">${list.length} לקוחות${PRI ? " · מהגבוה לנמוך" : ` · ${keys.length} ימים`}${today ? ` · <b class="okk">${PD ? `💰 ${today} שילמו היום` : `🆕 ${today} נכנסו היום`}</b>` : ""}${PD ? ` · נגבה ${ils(dsum(list))}` : ""}</span><span class="sp"></span>
+      <div class="pfs" id="cpf">${[["", "👥 כולם", inRange.length, ""], ["paid", "✓ שילמו", nPaid, "pd"], ["open", "⏳ לא שילמו", nOpen, "op"], ...(nCS ? [["cs", "📞 בשירות לקוחות", nCS, "csf"]] : []), ...(nNm ? [["nm", "✍️ צריך שם בעברית", nNm, "nm"]] : [])].map(([k, t, n, cl]) =>
         `<button data-pf="${k}" class="${cl} ${k === CF.pf ? "on" : ""}">${t}<small>${n}</small></button>`).join("")}</div>
+      <div class="pfs shf" id="csh"><span class="mute">📦 משלוח:</span>${[[0, "כולם"], [1, "נמסרה"], [2, "נמסרה לנקודת האיסוף"], [3, "נשלחה · אין מידע"]].map(([k, t]) => { const g = shN(k);
+        return `<button data-sh="${k}" class="s${k} ${k === CF.sh ? "on" : ""}">${k ? `<span class="sdot s${k}"></span>` : ""}${t}<small>${g.length}${shOpen(g) ? " · " + ils(shOpen(g)) : ""}</small></button>`; }).join("")}</div>
+      ${PD ? "" : `<div class="seg" id="cso">${[["day", "🕐 לפי יום"], ["prio", "🎯 לפי עדיפות"]].map(([k, t]) => `<button data-so="${k}" class="${k === CF.so ? "on" : ""}">${t}</button>`).join("")}</div>`}
       <input id="cq" class="cq" placeholder="🔍 שם / טלפון / 4 ספרות / הזמנה / מייל" value="${esc(CF.q)}">
       <div class="seg" id="cr">${[["1", "היום"], ["w", "השבוע"], ["m", "החודש"], ["c", "📅 טווח תאריכים"], ["", "הכל"]].map(([k, t]) => `<button data-cr="${k}" class="${k === CF.r ? "on" : ""}">${t}</button>`).join("")}</div>
       ${CF.r === "c" ? `<div class="drng"><label>מ-<input type="date" id="cf" value="${CF.f}"></label><label>עד<input type="date" id="ct" value="${CF.t}"></label></div>` : ""}</div>
     <div class="card cl">
-      <div class="cu cuh"><div class="cu1"><span class="ct">${PD ? "שולם" : "שעה"}</span><span class="cn">לקוח</span><span class="cph">טלפון</span><span class="cem">מייל</span><span class="cor">הזמנה</span><span class="cam">סכום</span></div></div>
-      ${keys.map(k => `<div class="dg"><div class="dh"><b>${dayTitle(k)}</b><span class="sp"></span><span class="dc">${days[k].length} ${PD ? "שילמו" : "לקוחות"}</span><span class="ds">${ils(dsum(days[k]))}</span></div>
-        ${days[k].map(row).join("")}</div>`).join("") || `<div class="empty">${PD ? "אין תשלומים בטווח הזה." : CF.pf === "open" ? "כל הלקוחות בטווח הזה שילמו." : "אין לקוחות בטווח הזה."}</div>`}
+      <div class="cu cuh"><div class="cu1"><span class="ct">${PD ? "שולם" : PRI ? "ציון" : "שעה"}</span><span class="cn">לקוח</span><span class="cph">טלפון</span><span class="cem">מייל</span><span class="cor">הזמנה</span><span class="cam">סכום</span></div></div>
+      ${PRI ? list.map(row).join("") : ""}${keys.map(k => `<div class="dg"><div class="dh"><b>${dayTitle(k)}</b><span class="sp"></span><span class="dc">${days[k].length} ${PD ? "שילמו" : "לקוחות"}</span><span class="ds">${ils(dsum(days[k]))}</span></div>
+        ${days[k].map(row).join("")}</div>`).join("") || (PRI && list.length ? "" : `<div class="empty">${PD ? "אין תשלומים בטווח הזה." : CF.pf === "open" ? "כל הלקוחות בטווח הזה שילמו." : "אין לקוחות בטווח הזה."}</div>`)}
     </div>`;
   $("#cq").oninput = e => { CF.q = e.target.value; customers(); const i = $("#cq"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
   document.querySelectorAll("[data-cr]").forEach(b => b.onclick = () => {
@@ -3077,6 +3257,8 @@ function customers(){
   if ($("#cf")) { const go = () => { if (!$("#cf").value || !$("#ct").value) return; CF.f = $("#cf").value; CF.t = $("#ct").value; ls("custF", CF.f); ls("custT", CF.t); customers(); };
     $("#cf").onchange = go; $("#ct").onchange = go; }
   document.querySelectorAll("[data-pf]").forEach(b => b.onclick = () => { CF.pf = b.dataset.pf; ls("custPF", CF.pf); customers(); });
+  document.querySelectorAll("#vCust [data-sh]").forEach(b => b.onclick = () => { CF.sh = +b.dataset.sh; ls("custSH", String(CF.sh)); customers(); });
+  document.querySelectorAll("#vCust [data-so]").forEach(b => b.onclick = () => { CF.so = b.dataset.so; ls("custSO", CF.so); customers(); });
   document.querySelectorAll("#vCust [data-copy]").forEach(b => b.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(b.dataset.copy); toast("הועתק"); });
   document.querySelectorAll("#vCust [data-hf]").forEach(b => b.onclick = e => { e.stopPropagation(); CF.hf = b.dataset.hf; customers(); });
   document.querySelectorAll("#vCust .cu[data-cu]").forEach(r => r.querySelector(".cu1").onclick = () => { CF.open = CF.open === r.dataset.cu ? null : r.dataset.cu; customers(); });

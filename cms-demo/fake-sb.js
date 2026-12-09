@@ -48,7 +48,8 @@
         const src = table === "cms_cases"     // real server: its own table. Here: read from the mock cases
           ? DB.cases.map(c => ({ phone: c.phone, email_status: c.email_status || "חדש", email_touched_at: c.email_touched_at || null, email_last_at: c.email_last_at || null,
               sms_status: c.sms_status || null, sms_touched_at: c.sms_touched_at || null, sms_last_at: c.sms_last_at || null,
-              cs_forwarded_at: c.cs_forwarded_at || null, cs_forwarded_by: c.cs_forwarded_by || null, wa_status: c.wa_status || null, wa_touched_at: c.wa_touched_at || null, wa_last_at: c.wa_last_at || null }))
+              cs_forwarded_at: c.cs_forwarded_at || null, cs_forwarded_by: c.cs_forwarded_by || null, wa_status: c.wa_status || null, wa_touched_at: c.wa_touched_at || null, wa_last_at: c.wa_last_at || null,
+              name_he: c.name_he || null, name_use_he: !!c.name_use_he, name_by: c.name_by || null, name_at: c.name_at || null }))
           : DB[TABLES[table]] || [];
         let rows = clone(src).filter(r => f.every(fn => fn(r)));
         o.forEach(([k, d]) => rows.sort((a, b) => String(a[k] ?? "").localeCompare(String(b[k] ?? "")) * d));
@@ -205,6 +206,10 @@
       if (name === "cms_set_wa_status") { const c = DB.cases.find(x => x.phone === args.p_phone); if (c) { c.wa_status = args.p_status; c.wa_last_at = new Date().toISOString(); DB.cms_events = DB.cms_events || []; DB.cms_events.push({ phone: c.phone, status: args.p_status, note: args.p_note, flow: "wa", at: c.wa_last_at }); } save(); return wait({ error: null }); }
       if (name === "cms_set_status") { const e = setEmailStatus(args.p_phone, args.p_status, args.p_note); save(); return wait({ error: e }); }
       if (name === "cms_set_cs_forward") { const c = DB.cases.find(x => x.phone === args.p_phone); if (c) { c.cs_forwarded_at = args.p_on ? new Date().toISOString() : null; c.cs_forwarded_by = args.p_on ? "agent@mock.test" : null; } save(); return wait({ error: null }); }
+      if (name === "cms_set_name_he") { const c = DB.cases.find(x => x.phone === args.p_phone); if (!c) return wait({ error: { message: "case not found" } });
+        if (args.p_name !== null && args.p_name !== undefined) { const v = String(args.p_name).trim();
+          if (v && !/[\u05D0-\u05EA]/.test(v)) return wait({ error: { message: "השם חייב להיות בעברית" } }); c.name_he = v || null; }
+        c.name_use_he = !!args.p_use && !!c.name_he; c.name_by = "agent@mock.test"; c.name_at = new Date().toISOString(); save(); return wait({ error: null }); }
       if (name === "cms_send") return wait(cmsSend(args), 600);
       if (name === "cms_auto_run") return wait({ data: runAuto(), error: null }, 300);
       if (name === "mock_skip_day") return wait({ data: skipDay(), error: null }, 300);

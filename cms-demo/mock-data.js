@@ -15,17 +15,17 @@
     // the email/SMS flow keeps its own status, separate from the WhatsApp status above
     email_status: "חדש", email_touched_at: null, email_last_at: null,
   }, x);
-  const one = (no, d, amt, prod, st = "נמסר") => [order(no, d, amt, prod, [ship("דואר ישראל", "RR1000" + no.slice(1) + "IL", st, d - 6)])];
+  const one = (no, d, amt, prod, st = "נמסרה") => [order(no, d, amt, prod, [ship("דואר ישראל", "RR1000" + no.slice(1) + "IL", st, d - 6)])];
 
   const cases = [
     base(1, { name: "דנה לוי", first_name: "דנה", email: "dana@example.com", case_type: "ביטול עסקה", variant: "sent",
-      status: "חדש", latest: ago(0, 3), amount: 28900, total: "₪289", orders_label: "#10452", orders: one("#10452", 40, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2", "נשלח") }),
+      status: "חדש", latest: ago(0, 3), amount: 28900, total: "₪289", orders_label: "#10452", orders: one("#10452", 40, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2", "נשלחה (אין מידע מסירה במעקב)") }),
     base(2, { name: "יוסי כהן", first_name: "יוסי", email: "yossi@example.com", case_type: "מנוי", variant: "delivered", kind: "sub",
       status: "חדש", amount: 41800, total: "₪418", orders_label: "#10388, #10511",
-      orders: [order("#10388", 70, "₪209", "מנוי הלבנה · משלוח 1", [ship("דואר ישראל", "RR100388IL", "נמסר", 64)]),
-               order("#10511", 40, "₪209", "מנוי הלבנה · משלוח 2", [ship("חברת שליחויות", "HFD10511", "נמסר", 35)])] }),
+      orders: [order("#10388", 70, "₪209", "מנוי הלבנה · משלוח 1", [ship("דואר ישראל", "RR100388IL", "נמסרה", 64)]),
+               order("#10511", 40, "₪209", "מנוי הלבנה · משלוח 2", [ship("חברת שליחויות", "HFD10511", "נמסרה לנקודת האיסוף", 35)])] }),
     base(3, { name: "מיכל אברהם", first_name: "מיכל", email: "", case_type: "בעל כרטיס אחר", variant: "fraud",
-      status: "חדש", amount: 19900, total: "₪199", orders_label: "#10533", orders: one("#10533", 30, "₪199", "ערכת הלבנת שיניים ×1") }),
+      status: "חדש", amount: 19900, total: "₪199", orders_label: "#10533", orders: one("#10533", 30, "₪199", "ערכת הלבנת שיניים ×1", "נמסרה לנקודת האיסוף") }),
     base(4, { name: "אבי מזרחי", first_name: "אבי", email: "avi@example.com", case_type: "ביטול עסקה", variant: "delivered",
       status: "חדש", amount: 28900, total: "₪289", orders_label: "#10470", orders: one("#10470", 45, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2"),
       email_status: "נשלחה הודעה", email_touched_at: ago(4), email_last_at: ago(4) }),
@@ -34,14 +34,14 @@
       agent_touched_at: ago(9), last_action_at: ago(9), letter_path: "mock/972500000005.pdf", letter_date: ago(0, 3),
       email_status: "נשלחה הודעה", email_touched_at: ago(9), email_last_at: ago(5) }),
     base(6, { name: "עומר ביטון", first_name: "עומר", email: "omer@example.com", case_type: "ביטול עסקה", variant: "sent",
-      status: "נשלחה הודעה", amount: 19900, total: "₪199", orders_label: "#10322", orders: one("#10322", 55, "₪199", "ערכת הלבנת שיניים ×1", "נשלח"),
+      status: "נשלחה הודעה", amount: 19900, total: "₪199", orders_label: "#10322", orders: one("#10322", 55, "₪199", "ערכת הלבנת שיניים ×1", "נשלחה (אין מידע מסירה במעקב)"),
       agent_touched_at: ago(9), last_action_at: ago(5) }),
     base(7, { name: "שירה דהן", first_name: "שירה", email: "shira@example.com", case_type: "ביטול עסקה", variant: "delivered",
       status: "נשלחה הודעה", amount: 28900, total: "₪289", orders_label: "#10255", orders: one("#10255", 70, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2"),
       agent_touched_at: ago(23), last_action_at: ago(23), letter_path: "mock/972500000007.pdf", letter_date: ago(12),
       email_status: "נשלח מכתב התראה", email_touched_at: ago(20), email_last_at: ago(12) }),
     base(8, { name: "נועם אוחיון", first_name: "נועם", email: "noam@example.com", case_type: "ביטול עסקה", variant: "delivered",
-      status: "בתהליך", amount: 19900, total: "₪199", orders_label: "#10490", orders: one("#10490", 35, "₪199", "ערכת הלבנת שיניים ×1"),
+      status: "בתהליך", amount: 19900, total: "₪199", orders_label: "#10490", orders: one("#10490", 35, "₪199", "ערכת הלבנת שיניים ×1", "נמסרה לנקודת האיסוף"),
       agent_touched_at: ago(5), last_action_at: ago(3), email_status: "בתהליך", email_touched_at: ago(5), email_last_at: ago(3) }),
     base(9, { name: "תמר גבאי", first_name: "תמר", email: "tamar@example.com", case_type: "ביטול עסקה", variant: "delivered",
       status: "בוצע – ממתין לאימות", amount: 28900, total: "₪289", orders_label: "#10412", orders: one("#10412", 42, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2"),
@@ -50,10 +50,20 @@
       status: "סגור", amount: 19900, total: "₪199", orders_label: "#10101", orders: one("#10101", 90, "₪199", "ערכת הלבנת שיניים ×1"),
       agent_touched_at: ago(40), last_action_at: ago(15) }),
     base(11, { name: "ליאת שמעוני", first_name: "ליאת", email: "liat@bounce.example.com", case_type: "ביטול עסקה", variant: "sent",
-      status: "חדש", latest: ago(0, 1), amount: 24900, total: "₪249", orders_label: "#10544", orders: one("#10544", 28, "₪249", "ערכת הלבנה + מברשת ×1", "נשלח") }),
+      status: "חדש", latest: ago(0, 1), amount: 24900, total: "₪249", orders_label: "#10544", orders: one("#10544", 28, "₪249", "ערכת הלבנה + מברשת ×1", "נשלחה (אין מידע מסירה במעקב)") }),
     base(12, { name: "גיא עמר", first_name: "גיא", email: "guy@example.com", case_type: "ביטול עסקה", variant: "delivered",
-      status: "חדש", amount: 28900, total: "₪289", orders_label: "#10560", orders: one("#10560", 25, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2"),
+      status: "חדש", amount: 28900, total: "₪289", orders_label: "#10560", orders: one("#10560", 25, "₪289", "ערכת הלבנת שיניים ×1, ג'ל משלים ×2", "נמסרה לנקודת האיסוף"),
       email_status: "נשלחה הודעה", email_touched_at: ago(0, 2), email_last_at: ago(0, 2) }),
+    // names in English (like 73 real cases): one with a known name, one unknown, one already switched to Hebrew, one with no email
+    base(13, { name: "Daniel Cohen", first_name: "Daniel", email: "daniel@example.com", case_type: "ביטול עסקה", variant: "delivered",
+      status: "חדש", latest: ago(1, 3), amount: 24900, total: "₪249", orders_label: "#10571", orders: one("#10571", 20, "₪249", "ערכת הלבנת שיניים ×1", "נמסרה לנקודת האיסוף") }),
+    base(14, { name: "Xiomara Quill", first_name: "Xiomara", email: "xq@example.com", case_type: "ביטול עסקה", variant: "shipped",
+      status: "חדש", latest: ago(2, 1), amount: 19900, total: "₪199", orders_label: "#10575", orders: one("#10575", 18, "₪199", "ג'ל משלים ×2", "נשלחה (אין מידע מסירה במעקב)") }),
+    base(15, { name: "Natalie Levi", first_name: "Natalie", email: "natalie@example.com", case_type: "ביטול עסקה", variant: "delivered",
+      status: "חדש", latest: ago(3, 2), amount: 28900, total: "₪289", orders_label: "#10580", orders: one("#10580", 22, "₪289", "ערכת הלבנה + מברשת ×1"),
+      name_he: "נטלי לוי", name_use_he: true, name_by: "agent@mock.test", name_at: ago(1) }),
+    base(16, { name: "Alex Mizrahi", first_name: "Alex", email: "", case_type: "בעל כרטיס אחר", variant: "fraud",
+      status: "חדש", latest: ago(1, 6), amount: 35700, total: "₪357", orders_label: "#10584", orders: one("#10584", 19, "₪357", "ערכה זוגית ×1") }),
   ];
 
   // what was already sent by the CMS (the planned cms_messages table)
