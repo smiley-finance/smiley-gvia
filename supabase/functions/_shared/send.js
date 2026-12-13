@@ -27,12 +27,15 @@
     if (v === undefined) { if (cache.size > 20000) cache.clear(); v = fn(new Date(k * 9e5)); cache.set(k, v); } return v; };
   const il = memo(ilRaw);
   function ilRaw(now) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" })
-      .formatToParts(now).map(x => [x.type, x.value]));
+    const p = Object.fromEntries(IL_PARTS.formatToParts(now).map(x => [x.type, x.value]));
     return { wd: p.weekday, h: Number(p.hour), day: `${p.year}-${p.month}-${p.day}` };
   }
   const ilDay = d => il(new Date(d)).day;
-  const fmt = d => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric" }).format(d).replace(/\//g, ".");
+  // date formatters are made once (making one per call was the slowest part of drawing the dashboard)
+  const IL_PARTS = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" });
+  const IL_DATE = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric" });
+  const IL_HM = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" });
+  const fmt = d => IL_DATE.format(d).replace(/\//g, ".");
 
   // Israeli holidays (no sending all day), from the Hebrew calendar built into every browser and Deno: no list to update.
   // Yom tov days + Yom HaZikaron/Yom HaAtzmaut. The eve of Rosh Hashana, Yom Kippur, Sukkot, Pesach and Shavuot: nothing from 13:00.
@@ -79,7 +82,7 @@
     return t;
   }
   const WD = { Sun: "א׳", Mon: "ב׳", Tue: "ג׳", Wed: "ד׳", Thu: "ה׳", Fri: "ו׳", Sat: "ש׳" };
-  const when = d => `יום ${WD[il(d).wd]} ${fmt(d).slice(0, 5)} ${new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).format(d)}`;
+  const when = d => `יום ${WD[il(d).wd]} ${fmt(d).slice(0, 5)} ${IL_HM.format(d)}`;
   const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || ""));
   const validPhone = p => /^9725\d{8}$/.test(String(p || ""));                                // Israeli mobile, international format
   const isPaid = c => Number(c.paid_amount || 0) * 100 >= c.amount - 1;
