@@ -84,12 +84,10 @@
   const validPhone = p => /^9725\d{8}$/.test(String(p || ""));                                // Israeli mobile, international format
   const isPaid = c => Number(c.paid_amount || 0) * 100 >= c.amount - 1;
 
-  // the deadline the customer sees. Stage 2 repeats stage 1's date, stage 4 repeats stage 3's (kept in the log).
+  // the deadline the customer sees (13.12.2026, owner decision): ALWAYS counted from the moment the message is sent,
+  // never copied from an earlier message, so no customer ever gets a date that has already passed.
+  // Stages 1-2: 7 days from the send; stages 3-4: 14 days. Same for every flow, resends and Round 2.
   function dueFor(c, stage, log, now) {
-    const first = s => log.find(m => m.stage === s && m.due);
-    if (stage === 2 && first(1)) return first(1).due;
-    if (stage === 4 && first(3)) return first(3).due;
-    // stage 1 / 3 set a new deadline; a reminder with no earlier send (agent moved the status by hand) gets a fresh one too
     return fmt(new Date(+now + (stage <= 2 ? 7 : 14) * DAY));
   }
 
@@ -147,7 +145,7 @@
     if (only && flow && only !== flow) errors.push("שליחה חוזרת רק לערוץ של הזרימה הזו");
     const bad = st2 => st2 === "failed" || st2 === "bounced";
     if (only) {
-      // backup send: the stage went out, but this one channel failed. Resend only it, same texts and deadline.
+      // backup send: the stage went out, but this one channel failed. Resend only it, same texts (deadline counted fresh from now).
       const mine = log.filter(m => m.stage === stage && m.channel === only);
       if (!log.some(m => m.stage === stage)) errors.push(`שלב ${stage} עוד לא נשלח. שליחה חוזרת רק לשלב שכבר יצא`);
       else if (mine.some(m => !bad(m.status))) errors.push(`ה${only === "email" ? "מייל" : "-SMS"} של שלב ${stage} נשלח / נמסר: אין מה לשלוח שוב`);
@@ -188,8 +186,7 @@
     if ((off.email || off.sms) && !email && !sms && !errors.length) errors.push("אין ערוץ פתוח לשליחה: הערוץ כבוי במתג הראשי");
     if (log.some(m => m.channel === "email" && (m.status === "failed" || m.status === "bounced"))) warnings.push("מייל קודם ללקוח הזה חזר (נכשל). לבדוק את הכתובת");
 
-    const prev = (only && log.find(m => m.stage === stage && m.due)) || (flow && all.find(m => m.stage === stage && m.due));
-    const due = prev ? prev.due : dueFor(c, stage, flow ? all : log, now);   // a resend / the other flow's same stage keeps the deadline the customer already got         // a resend keeps the deadline the customer already got
+    const due = dueFor(c, stage, flow ? all : log, now);   // fresh from the send time, also for a resend / the other flow's same stage
     const msg = T.render(c, stage, { due, hasEmail, now });
     if (sms && msg.smsInfo.parts > 2) warnings.push(`ה-SMS ארוך: ${msg.smsInfo.parts} חלקים`);
     return { ok: errors.length === 0, errors, warnings, stage, due, channels: { email, sms },
@@ -296,9 +293,8 @@
     if (bounced && !only) { email = false; errors.push("המייל של הלקוח חזר (bounce) מהכתובת הזו: לא שולחים עד שהכתובת תתוקן"); }
     const off = ctx.off || {};
     if ((off.email || off.email_r2) && email) { email = false; errors.push("📧 סבב 2 כבוי במתג הראשי"); }
-    // deadlines exactly like Round 1: R2-2 repeats R2-1's date, R2-4 repeats R2-3's; R2-1 / R2-3 set a new one (7 / 14 days)
-    const prev = log.find(m => m.stage === stage && m.due), base = stage === 2 || stage === 4 ? log.find(m => m.stage === stage - 1 && m.due) : null;
-    const due = prev ? prev.due : base ? base.due : fmt(new Date(+now + (stage <= 2 ? 7 : 14) * DAY));
+    // deadlines exactly like Round 1: fresh from the send time (7 days for R2-1/R2-2, 14 for R2-3/R2-4)
+    const due = dueFor(c, stage, log, now);
     const msg = T.render(c, tpl, { due, hasEmail: true, now });
     return { ok: errors.length === 0, errors, warnings, stage, round: 2, tpl, due, channels: { email, sms: false },
              to: { email: email ? c.email : null, sms: null }, msg, statusAfter: R2.status[stage], only, alone: "email", emailOnly: true, flow: "r2", flowStatus: st };
@@ -345,9 +341,7 @@
     } else {
       if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח בוואטסאפ ללקוח הזה`);
       if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעת וואטסאפ היום. שלב אחד ביום לכל היותר");
-      // one channel a day per customer (owner, 06.12.2026): no WhatsApp on a day they already got an email or SMS
-      const other = (ctx.log || []).filter(m => m.phone === c.phone && m.channel !== "wa" && m.status !== "failed" && m.status !== "bounced" && ilDay(m.at) === il(now).day);
-      if (other.length) errors.push(`הלקוח כבר קיבל היום ${other.some(m => m.channel === "email") ? "מייל" : "SMS"}. וואטסאפ רק ביום אחר (ערוץ אחד ביום)`);
+      // 13.12.2026 owner decision: email/SMS and WhatsApp may go out on the same day (the old "one channel a day" rule is gone)
       if (stage > 1 && !sent(stage - 1) && !(stage === 4 && st === "נשלח מכתב התראה")) errors.push(`קודם לשלוח את שלב ${stage - 1} בוואטסאפ`);
     }
     if (stage === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
@@ -356,9 +350,8 @@
     let wa = validPhone(c.phone);
     if (!wa) errors.push("אין מספר נייד ישראלי תקין");
     if (!WA_MANUAL && (ctx.off || {}).wa && wa) { wa = false; errors.push("🟢 הוואטסאפ כבוי במתג הראשי"); }
-    // the same deadline the customer already got for this stage in another flow (email / SMS), else a new one like Round 1
-    const prev = log.find(m => m.stage === stage && m.due) || all.find(m => m.stage === stage && m.due);
-    const due = prev ? prev.due : dueFor(c, stage, all, now);
+    // a fresh deadline from the send time, like Round 1 (never another flow's older date)
+    const due = dueFor(c, stage, all, now);
     const msg = T.render(c, stage, { due, hasEmail: false, now });
     return { ok: errors.length === 0, errors, warnings, stage, due, channels: { email: false, sms: false, wa }, to: { wa: wa ? c.phone : null },
              msg, statusAfter: T.STATUS_AFTER[stage], only, alone: "wa", flow: "wa", flowStatus: st };
