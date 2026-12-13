@@ -27,12 +27,15 @@
     if (v === undefined) { if (cache.size > 20000) cache.clear(); v = fn(new Date(k * 9e5)); cache.set(k, v); } return v; };
   const il = memo(ilRaw);
   function ilRaw(now) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" })
-      .formatToParts(now).map(x => [x.type, x.value]));
+    const p = Object.fromEntries(IL_PARTS.formatToParts(now).map(x => [x.type, x.value]));
     return { wd: p.weekday, h: Number(p.hour), day: `${p.year}-${p.month}-${p.day}` };
   }
   const ilDay = d => il(new Date(d)).day;
-  const fmt = d => new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric" }).format(d).replace(/\//g, ".");
+  // date formatters are made once (making one per call was the slowest part of drawing the dashboard)
+  const IL_PARTS = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" });
+  const IL_DATE = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric" });
+  const IL_HM = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" });
+  const fmt = d => IL_DATE.format(d).replace(/\//g, ".");
 
   // Israeli holidays (no sending all day), from the Hebrew calendar built into every browser and Deno: no list to update.
   // Yom tov days + Yom HaZikaron/Yom HaAtzmaut. The eve of Rosh Hashana, Yom Kippur, Sukkot, Pesach and Shavuot: nothing from 13:00.
@@ -79,7 +82,7 @@
     return t;
   }
   const WD = { Sun: "א׳", Mon: "ב׳", Tue: "ג׳", Wed: "ד׳", Thu: "ה׳", Fri: "ו׳", Sat: "ש׳" };
-  const when = d => `יום ${WD[il(d).wd]} ${fmt(d).slice(0, 5)} ${new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).format(d)}`;
+  const when = d => `יום ${WD[il(d).wd]} ${fmt(d).slice(0, 5)} ${IL_HM.format(d)}`;
   const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || ""));
   const validPhone = p => /^9725\d{8}$/.test(String(p || ""));                                // Israeli mobile, international format
   const isPaid = c => Number(c.paid_amount || 0) * 100 >= c.amount - 1;
@@ -119,6 +122,13 @@
       email_last_at: c.sms_last_at || null }) };
   }
 
+  // 🚫 SIDE LIST (13.12.2026, owner): a customer who can't be reached on a channel (wrong / dead email, number not on
+  // WhatsApp...) is put on that channel's side list by a clicker. That flow then stops for them: no click, no timer.
+  // Per channel: cms_cases.unreach_<email|sms|wa>_at (null = in the flow). Round 2 is email, so it follows the email mark.
+  const UNRN = { email: "במייל", sms: "ב-SMS", wa: "בוואטסאפ" };
+  const unreach = (c, flow) => { const f = flow === "r2" ? "email" : flow; return f && UNRN[f] ? c["unreach_" + f + "_at"] || null : null; };
+  const unreachErr = (c, flow) => unreach(c, flow) ? `הלקוח ברשימת הצד: לא ניתן להשיג אותו ${UNRN[flow === "r2" ? "email" : flow]}. להחזיר אותו לזרימה כדי לשלוח` : null;
+
   function plan(c, stage, ctx) {
     ctx = ctx || {};
     if (ctx.flow === "r2") return planR2(c, stage, ctx);
@@ -135,6 +145,7 @@
     // 1. the case. The email/SMS flow has its OWN status (email_status), separate from the WhatsApp status.
     //    Shared between the flows: the customer details, and a payment verified in Stripe (it ends both).
     const st = c.email_status || "חדש", FN = flow === "sms" ? "ה-SMS" : flow === "email" ? "המייל" : "המייל/SMS";
+    if (unreachErr(c, flow)) errors.push(unreachErr(c, flow));
     if (st === "סגור") errors.push(`התיק סגור בזרימת ${FN}`);
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
@@ -217,9 +228,10 @@
     const closed = st === "סגור" || isPaid(c) || String(c.status).startsWith("שולם");
     const waiting = st === DONE || st === HOLD;
     const talking = st === "בתהליך";                            // in a conversation with the customer: no automatic next stage
+    const side = !!unreach(c, flow);                             // 🚫 on this channel's side list: the flow stops
     const plus = (d, n) => d ? new Date(+d + n * DAY) : now;
     let next = null, due = null;
-    if (!closed && !waiting && !talking && stage < 4) {
+    if (!closed && !waiting && !talking && !side && stage < 4) {
       next = stage + 1;
       due = next === 1 ? now : next === 2 ? plus(s1, 3) : next === 3 ? plus(s1, 8) : plus(s1, 11);
     }
@@ -235,7 +247,7 @@
       email: (lastStage.find(m => m.channel === "email") || {}).status || null,     // delivery of the last stage, per channel
       sms: (lastStage.find(m => m.channel === "sms") || {}).status || null,
       failed: log.some(m => m.status === "failed" || m.status === "bounced"),
-      closed, waiting, talking, status: st, count: log.length, flow: flow || null,
+      closed, waiting, talking, side, sideAt: unreach(c, flow), status: st, count: log.length, flow: flow || null,
     };
   }
 
@@ -270,6 +282,7 @@
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (STOP.includes(r1st)) errors.push(`בסבב 1 התיק בסטטוס "${r1st}": לא נכנס לסבב 2`);
     if (st === "סגור") errors.push("סבב 2 סגור לתיק הזה");
+    if (unreachErr(c, "r2")) errors.push(unreachErr(c, "r2"));
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
     if (st === HOLD) errors.push("סבב 2 בבדיקה/המתנה");
     if (st === "בתהליך") errors.push("בשיחה עם הלקוח: אין שליחה אוטומטית");
@@ -307,7 +320,8 @@
     const waiting = st === DONE || st === HOLD, talking = st === "בתהליך";
     const bounced = log.concat(allLog.filter(m => m.phone === c.phone && m.channel === "email")).some(m => m.status === "bounced" && String(m.to || "").toLowerCase() === String(c.email || "").toLowerCase());
     let next = null, due = null;
-    if (r1s4 && !closed && !waiting && !talking && !bounced && validEmail(c.email) && stage < 4) {
+    const side = !!unreach(c, "r2");
+    if (r1s4 && !closed && !waiting && !talking && !side && !bounced && validEmail(c.email) && stage < 4) {
       next = stage + 1; const s1 = at(1);
       due = next === 1 ? new Date(+r1s4 + R2.after * DAY) : s1 ? new Date(+s1 + R2.at[next] * DAY) : null;
     }
@@ -316,7 +330,7 @@
     return { stage, next, due, dueNow: !!due && due <= now, auto: !!next, sendAt, sendAtText: sendAt ? when(sendAt) : null, manualDue: false,
       blocked: next && R2.tpl[next] === 3 && !c.letter_path ? "מכתב בהכנה" : null, lastAt: last ? new Date(last.at) : null,
       email: last ? last.status : null, sms: null, failed: log.some(m => m.status === "failed" || m.status === "bounced"),
-      closed, waiting, talking, status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
+      closed, waiting, talking, side, sideAt: unreach(c, "r2"), status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
   }
 
   // ---------- 🟢 WHATSAPP (Cloud API, 06.12.2026, owner's decision): run like the email flow ----------
@@ -332,6 +346,7 @@
     const only = ctx.only === "wa" ? "wa" : null;
     if (![1, 2, 3, 4].includes(stage)) errors.push("שלב לא תקין");
     if (st === "סגור") errors.push("התיק סגור בזרימת הוואטסאפ");
+    if (unreachErr(c, "wa")) errors.push(unreachErr(c, "wa"));
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
     if (st === HOLD) errors.push("התיק בבדיקה/המתנה");
@@ -368,5 +383,5 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { unreach, UNRN, WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
