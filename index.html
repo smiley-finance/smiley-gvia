@@ -377,6 +377,13 @@
       email_last_at: c.sms_last_at || null }) };
   }
 
+  // 🚫 SIDE LIST (13.12.2026, owner): a customer who can't be reached on a channel (wrong / dead email, number not on
+  // WhatsApp...) is put on that channel's side list by a clicker. That flow then stops for them: no click, no timer.
+  // Per channel: cms_cases.unreach_<email|sms|wa>_at (null = in the flow). Round 2 is email, so it follows the email mark.
+  const UNRN = { email: "במייל", sms: "ב-SMS", wa: "בוואטסאפ" };
+  const unreach = (c, flow) => { const f = flow === "r2" ? "email" : flow; return f && UNRN[f] ? c["unreach_" + f + "_at"] || null : null; };
+  const unreachErr = (c, flow) => unreach(c, flow) ? `הלקוח ברשימת הצד: לא ניתן להשיג אותו ${UNRN[flow === "r2" ? "email" : flow]}. להחזיר אותו לזרימה כדי לשלוח` : null;
+
   function plan(c, stage, ctx) {
     ctx = ctx || {};
     if (ctx.flow === "r2") return planR2(c, stage, ctx);
@@ -393,6 +400,7 @@
     // 1. the case. The email/SMS flow has its OWN status (email_status), separate from the WhatsApp status.
     //    Shared between the flows: the customer details, and a payment verified in Stripe (it ends both).
     const st = c.email_status || "חדש", FN = flow === "sms" ? "ה-SMS" : flow === "email" ? "המייל" : "המייל/SMS";
+    if (unreachErr(c, flow)) errors.push(unreachErr(c, flow));
     if (st === "סגור") errors.push(`התיק סגור בזרימת ${FN}`);
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
@@ -475,9 +483,10 @@
     const closed = st === "סגור" || isPaid(c) || String(c.status).startsWith("שולם");
     const waiting = st === DONE || st === HOLD;
     const talking = st === "בתהליך";                            // in a conversation with the customer: no automatic next stage
+    const side = !!unreach(c, flow);                             // 🚫 on this channel's side list: the flow stops
     const plus = (d, n) => d ? new Date(+d + n * DAY) : now;
     let next = null, due = null;
-    if (!closed && !waiting && !talking && stage < 4) {
+    if (!closed && !waiting && !talking && !side && stage < 4) {
       next = stage + 1;
       due = next === 1 ? now : next === 2 ? plus(s1, 3) : next === 3 ? plus(s1, 8) : plus(s1, 11);
     }
@@ -493,7 +502,7 @@
       email: (lastStage.find(m => m.channel === "email") || {}).status || null,     // delivery of the last stage, per channel
       sms: (lastStage.find(m => m.channel === "sms") || {}).status || null,
       failed: log.some(m => m.status === "failed" || m.status === "bounced"),
-      closed, waiting, talking, status: st, count: log.length, flow: flow || null,
+      closed, waiting, talking, side, sideAt: unreach(c, flow), status: st, count: log.length, flow: flow || null,
     };
   }
 
@@ -528,6 +537,7 @@
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (STOP.includes(r1st)) errors.push(`בסבב 1 התיק בסטטוס "${r1st}": לא נכנס לסבב 2`);
     if (st === "סגור") errors.push("סבב 2 סגור לתיק הזה");
+    if (unreachErr(c, "r2")) errors.push(unreachErr(c, "r2"));
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
     if (st === HOLD) errors.push("סבב 2 בבדיקה/המתנה");
     if (st === "בתהליך") errors.push("בשיחה עם הלקוח: אין שליחה אוטומטית");
@@ -565,7 +575,8 @@
     const waiting = st === DONE || st === HOLD, talking = st === "בתהליך";
     const bounced = log.concat(allLog.filter(m => m.phone === c.phone && m.channel === "email")).some(m => m.status === "bounced" && String(m.to || "").toLowerCase() === String(c.email || "").toLowerCase());
     let next = null, due = null;
-    if (r1s4 && !closed && !waiting && !talking && !bounced && validEmail(c.email) && stage < 4) {
+    const side = !!unreach(c, "r2");
+    if (r1s4 && !closed && !waiting && !talking && !side && !bounced && validEmail(c.email) && stage < 4) {
       next = stage + 1; const s1 = at(1);
       due = next === 1 ? new Date(+r1s4 + R2.after * DAY) : s1 ? new Date(+s1 + R2.at[next] * DAY) : null;
     }
@@ -574,7 +585,7 @@
     return { stage, next, due, dueNow: !!due && due <= now, auto: !!next, sendAt, sendAtText: sendAt ? when(sendAt) : null, manualDue: false,
       blocked: next && R2.tpl[next] === 3 && !c.letter_path ? "מכתב בהכנה" : null, lastAt: last ? new Date(last.at) : null,
       email: last ? last.status : null, sms: null, failed: log.some(m => m.status === "failed" || m.status === "bounced"),
-      closed, waiting, talking, status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
+      closed, waiting, talking, side, sideAt: unreach(c, "r2"), status: st, count: log.length, flow: "r2", round: 2, eligible: !!r1s4 };
   }
 
   // ---------- 🟢 WHATSAPP (Cloud API, 06.12.2026, owner's decision): run like the email flow ----------
@@ -590,6 +601,7 @@
     const only = ctx.only === "wa" ? "wa" : null;
     if (![1, 2, 3, 4].includes(stage)) errors.push("שלב לא תקין");
     if (st === "סגור") errors.push("התיק סגור בזרימת הוואטסאפ");
+    if (unreachErr(c, "wa")) errors.push(unreachErr(c, "wa"));
     if (isPaid(c) || String(c.status).startsWith("שולם")) errors.push("התיק שולם (אומת ב-Stripe)");
     if (st === DONE) errors.push("הלקוח אמר ששילם: ממתינים לאימות התשלום");
     if (st === HOLD) errors.push("התיק בבדיקה/המתנה");
@@ -626,7 +638,7 @@
       .filter(x => x.plan.ok);
   }
 
-  root.CMS_SEND = { WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
+  root.CMS_SEND = { unreach, UNRN, WA_MANUAL, WA_DAY_CAP, R2, plan, track, autoPick, smsStatus, view, quiet, holiday, nextWindow, when, validEmail, validPhone, fmt };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <!-- CMS: ready email replies, copied from supabase/functions/_shared/replies.js by supabase/sync_index.py. Do not edit here. -->
@@ -1179,6 +1191,11 @@ button.kpi:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(20,22,40,
 .mstop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0;padding:8px 12px;border-radius:12px;border:1px dashed var(--line);font-size:13px}
 .mstop.on{border:1px solid #c4b5fd;background:#f5f3ff}.mstop.on b{color:#6d28d9}
 .mstop.csf.on{border:1px solid #7dd3c8;background:#f0fdfa}.mstop.csf.on b{color:#0f766e}
+.mstop.side.on{border:1px solid #fca5a5;background:#fef2f2}.mstop.side.on b{color:#b91c1c}
+.mstop.side input{flex:1;min-width:140px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13px;background:var(--card,#fff);color:inherit}
+[data-side].sure{background:var(--bad);color:#fff;border-color:var(--bad)}
+.sidel summary{cursor:pointer;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sidel .sdr{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:8px 4px;border-top:1px solid var(--line)}
+.sidel .sdr .sp{flex:1}
 .kd-csf{background:#ccfbf1;color:#0f766e}
 .mstop .sure,[data-mstop].sure{background:var(--bad);color:#fff;border-color:var(--bad)}
 @media (max-width:900px){.ibx{grid-template-columns:1fr}.ibx.sel .ibl{display:none}.ibx:not(.sel) .ibp{display:none}.ibl{max-height:none}.ibp{position:static}.ibback{display:inline-flex}}
@@ -1636,7 +1653,8 @@ async function load1(bg){
     x.sms_status = e ? e.sms_status || null : null; x.sms_touched_at = e ? e.sms_touched_at : null; x.sms_last_at = e ? e.sms_last_at : null;
     x.wa_status = e ? e.wa_status || null : null; x.wa_touched_at = e ? e.wa_touched_at || null : null; x.wa_last_at = e ? e.wa_last_at || null : null;
     x.r2_status = e ? e.r2_status || null : null; x.r2_touched_at = e ? e.r2_touched_at || null : null; x.r2_last_at = e ? e.r2_last_at || null : null;
-    x.cs_forwarded_at = e ? e.cs_forwarded_at || null : null; x.cs_forwarded_by = e ? e.cs_forwarded_by || null : null; });
+    x.cs_forwarded_at = e ? e.cs_forwarded_at || null : null; x.cs_forwarded_by = e ? e.cs_forwarded_by || null : null;
+    ["email", "sms", "wa"].forEach(f => ["at", "by", "note"].forEach(k => { const n = "unreach_" + f + "_" + k; x[n] = e ? e[n] || null : null; })); });
   const newPays = first ? [] : (p.data || []).filter(x => !PAYS.some(y => y.id === x.id) && x.amount > 0);
   ALLCASES = c.data || [];                                     // tracking also counts closed / paid cases
   CASES = (c.data || []).filter(x => !isPaid(x));            // paid and verified = gone from the desk
@@ -1983,6 +2001,38 @@ function csBox(c){
     ? `<div class="mstop csf on"><b>📞 הועבר לשירות לקוחות</b><span class="mute">החזרה / בירור מטופלים בשירות הלקוחות. גביית החוב ממשיכה כרגיל.${c.cs_forwarded_by ? ` · סומן ע"י ${esc(c.cs_forwarded_by)} · ${when}` : ""}</span><span class="sp"></span><button class="btn sm" data-csf="${c.phone}" data-on="0">↩️ בטל סימון</button></div>`
     : `<div class="mstop csf"><span class="mute">החזרת מוצר / בירור מול שירות הלקוחות? אפשר לסמן שהלקוח הועבר לשם. הטיימר ממשיך כרגיל.</span><span class="sp"></span><button class="btn sm" data-csf="${c.phone}" data-on="1">📞 הועבר לשירות לקוחות</button></div>`;
 }
+// 🚫 SIDE LIST (13.12.2026, owner): "can't be reached on this channel" → out of that channel's flow (no click, no timer),
+// listed at the bottom of the channel's page until a clicker puts them back. Server: cms_cases.unreach_<flow>_at/_by/_note,
+// RPC cms_set_unreach(p_phone, p_flow, p_on, p_note). The other channels keep going.
+const SIDEN = { email: "במייל", sms: "ב-SMS", wa: "בוואטסאפ" };
+const onSide = (c, f) => !!(c && c["unreach_" + f + "_at"]);
+function sideBox(c, f){
+  if (!c || !SIDEN[f]) return "";
+  const when = c["unreach_" + f + "_at"] ? new Date(c["unreach_" + f + "_at"]).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  return onSide(c, f)
+    ? `<div class="mstop side on"><b>🚫 ברשימת הצד: לא ניתן להשיג ${SIDEN[f]}</b><span class="mute">הזרימה ${SIDEN[f]} עצורה ללקוח הזה.${c["unreach_" + f + "_note"] ? " סיבה: " + esc(c["unreach_" + f + "_note"]) : ""}${c["unreach_" + f + "_by"] ? ` · ע"י ${esc(c["unreach_" + f + "_by"])} · ${when}` : ""}</span><span class="sp"></span><button class="btn sm" data-side="${c.phone}|${f}" data-on="0">↩ להחזיר לזרימה</button></div>`
+    : `<div class="mstop side"><span class="mute">לא ניתן להשיג את הלקוח ${SIDEN[f]}?</span><input id="sdn_${f}" placeholder="סיבה (לא חובה): מספר לא בוואטסאפ, מייל לא קיים…" maxlength="300"><button class="btn sm" data-side="${c.phone}|${f}" data-on="1">🚫 לרשימת הצד</button></div>`;
+}
+async function setSide(phone, f, on, note){
+  const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
+  const { error } = await SB.rpc("cms_set_unreach", { p_phone: phone, p_flow: f, p_on: on, p_note: on ? note || null : null });
+  if (error) { toast("לא נשמר: " + error.message); load(true); return; }
+  c["unreach_" + f + "_at"] = on ? new Date().toISOString() : null; c["unreach_" + f + "_by"] = on ? (ME || "") : null; c["unreach_" + f + "_note"] = on ? note || null : null;
+  rerenderOpen(); if (["track", "sms", "wab"].includes(VIEW)) tracking();
+  toast(on ? `🚫 ${c.name || ""} הועבר לרשימת הצד ${SIDEN[f]}` : `↩ ${c.name || ""} חזר לזרימה ${SIDEN[f]}`, on ? () => setSide(phone, f, false) : null);
+  load(true);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-side]"); if (!b) return;
+  e.stopPropagation();
+  const [phone, f] = b.dataset.side.split("|"), on = b.dataset.on === "1";
+  if (on && !b.classList.contains("sure")) {                       // moving to the side list asks for a second click
+    b.classList.add("sure"); const t = b.textContent; b.textContent = "ללחוץ שוב לאישור";
+    return setTimeout(() => { if (b.isConnected) { b.classList.remove("sure"); b.textContent = t; } }, 4000);
+  }
+  const box = b.closest(".mstop"), inp = box && box.querySelector("input");
+  setSide(phone, f, on, inp ? inp.value.trim() : "");
+}, true);
 async function setCS(phone, on){
   const c = ALLCASES.find(x => x.phone === phone); if (!c) return;
   const { error } = await SB.rpc("cms_set_cs_forward", { p_phone: phone, p_on: on });
@@ -2398,7 +2448,7 @@ function openEmail(phone, flow){
       <h2>${esc(c.name)} ${echip(st)}</h2>
       <div class="meta"><b>${esc(c.total)}</b><span>${esc(c.case_type)}</span><span class="ph">${esc(local(c.phone))}</span><span>${c.email ? esc(c.email) : `<span class="wn">אין מייל</span>`}</span></div>
       <div class="qc"><button class="btn sm" data-copy="${esc(local(c.phone))}">📋 העתק טלפון</button>${c.email ? `<button class="btn sm" data-copy="${esc(c.email)}">📋 העתק מייל</button>` : ""}</div>
-      ${stopBox(c)}${csBox(c)}
+      ${stopBox(c)}${csBox(c)}${sideBox(c, F)}
       ${phaseLine(t)}
       <div class="wahint">${FNM[OF]}: <b>${esc(ot.status)}</b>${ot.stage ? ` (שלב ${ot.stage})` : ""} · כל זרימה נפרדת, לא משתנה מכאן</div>
     </div>
@@ -2562,8 +2612,8 @@ function waQueue(start, ch){
   const cand = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, LOGOF(c.phone), now, ch) }))
     .filter(x => x.t.manualDue && !x.t.closed && !x.t.waiting && !x.t.blocked && !WAQSKIP.has(x.c.phone))
     .sort((a, b) => OC ? OC(a.c, b.c) || (a.t.due || 0) - (b.t.due || 0) : (a.t.due || 0) - (b.t.due || 0));
-  const plans = cand.map(x => ({ x, p: CMS_SEND.plan(x.c, x.t.next, { log: MSGS, now, flow: ch, ignoreQuiet: TESTQ(), off: OFF() }) }));
-  const nx = (plans.find(y => y.p.ok) || {}).x;                   // skips customers who got an email/SMS today, are outside the hours, etc.
+  const plans = cand.map(x => ({ x, p: CMS_SEND.plan(x.c, x.t.next, { log: LOGOF(x.c.phone), now, flow: ch, ignoreQuiet: TESTQ(), off: OFF() }) }));
+  const nx = (plans.find(y => y.p.ok) || {}).x;                   // skips customers who already got this channel today, are outside the hours, etc.
   if (!nx) { WAQ = false; $("#sm").classList.add("hide");
     return toast(cand.length && !WAQDONE ? `אין למי לשלוח עכשיו: ${plans[0].p.errors[0]}` : `✓ הסבב הסתיים · ${WAQDONE} ${U}`); }
   WAQ = ch; openSend(nx.c.phone, nx.t.next, undefined, ch);
@@ -2658,7 +2708,7 @@ const STW = { delivered: "נמסר", sent: "ממתין לאישור", queued: "�
 const WHYS = m => (WHY(m).split(/[:.]/)[0] || "אחר").trim().slice(0, 60);   // short reason, for the summary chips
 const SWN = { email: "📧 מייל", sms: "📱 SMS", email_r2: "📧 סבב 2" };
 // 📧 page (05.12.2026, owner): Round 1 on top, Round 2 right under it, each with the same counters, board and sent list
-const LOGOPEN = {}, LOGMAX = {};                                               // which sent list is open (closed by default)
+const LOGOPEN = {}, LOGMAX = {}, SIDEOPEN = {};                                               // which sent list is open (closed by default)
 function tracking(){
   const isE = VIEW === "track";
   // the sent lists sit at the bottom, under Round 2, as thin bars closed by default (owner, 06.12.2026)
@@ -2692,7 +2742,7 @@ function trackSec(R2V){
   const TFL = R2V ? "r2" : CHN, SWK = R2V ? "email_r2" : CHN;      // 📧 page: Round 1 / Round 2 view
   const NM = R2V ? "📧 סבב 2" : isE ? "📧 מייל" : isW ? "💬 וואטסאפ" : "📱 SMS";
   const now = new Date(), T = ALLCASES.map(c => ({ c, t: CMS_SEND.track(c, LOGOF(c.phone), now, TFL) })).filter(x => !R2V || x.t.eligible || x.t.count);
-  const act = T.filter(x => !x.t.closed && !x.t.waiting), due = act.filter(x => x.t.manualDue), autoQ = act.filter(x => x.t.auto);
+  const act = T.filter(x => !x.t.closed && !x.t.waiting && !x.t.side), side = R2V ? [] : T.filter(x => x.t.side && !x.t.closed), due = act.filter(x => x.t.manualDue), autoQ = act.filter(x => x.t.auto);
   const today = jday(Date.now());
 
   const M = MSGS.filter(m => m.channel === CHN && (R2V ? R2M(m) : !R2M(m))), sentToday = M.filter(m => jday(m.at) === today);
@@ -2712,7 +2762,7 @@ function trackSec(R2V){
       <div class="mute ph">${esc(local(c.phone))}${isE && !c.email ? " · אין מייל" : ""}</div>
       ${phaseLine(t)}
       ${t.lastAt ? `<div class="tl">נשלח ${ago(t.lastAt)} · ${NM} ${WAM ? `<span class="okk" title="נרשם ידנית (✓ שלחתי)">✓</span>` : DLV(t[CHN], lastMsg(c.phone, CHN))}</div>` : t.stage ? `<div class="tl mute">סומן ידנית בסטטוס</div>` : `<div class="tl mute">${c.latest && jday(c.latest) === today ? "🆕 נכנס היום" : "עוד לא נשלח דבר"}</div>`}
-      ${badIn(c.phone) ? `<div class="tl er">⚠ ${isE ? "מייל חזר / נכשל: לבדוק כתובת" : UN + " לא נמסר"}</div>` : ""}
+      ${badIn(c.phone) ? `<div class="tl er">⚠ ${isE ? "מייל חזר / נכשל: לבדוק כתובת" : UN + " לא נמסר"}${R2V ? "" : ` <button class="btn sm" data-side="${c.phone}|${CHN}" data-on="1" title="לא ניתן להשיג ${SIDEN[CHN]}: מוציא מהזרימה הזו לרשימת הצד">🚫 לרשימת הצד</button>`}</div>` : ""}
       ${t.next ? t.manualDue ? `<div class="tn"><span class="er">לשלוח שלב ${t.next} עכשיו</span><button class="btn send sm" data-tsend="${c.phone}|${t.next}">${WAM ? "📲 שלב " + t.next : NM + " שלח"}</button></div>`
         : ""
         : t.talking ? `<div class="tn wn">בתהליך מול הלקוח · השלב הבא לא נשלח לבד</div>` : `<div class="tn mute">כל השלבים נשלחו</div>`}
@@ -2756,7 +2806,14 @@ function trackSec(R2V){
       <div class="th"><h3>איפה כל לקוח עומד · ${NM}</h3>${sel("tord" + X, SORD, ORDS)}${!WAM && !R2V && due.length ? `<button class="btn send sm" id="waq" title="פותח את חלון השליחה לקוח אחרי לקוח, לפי הסדר שנבחר">▶ סבב שליחה · ${due.length}</button>` : ""}<span class="mute">${act.length} פעילים · ${T.filter(x => x.t.waiting).length} ממתינים לאימות/בהמתנה · ${T.filter(x => x.t.closed).length} סגורים</span></div>
       <div class="tp">${cols.map((cs, s) => `<div class="tcol ${TF.col === String(s) ? "on" : ""}"><div class="tch"><b>${R2V ? (s ? `שלב ${s} · ${CMS_SEND.R2.names[s]}` : "ממתינים לסבב 2") : STG[s]}</b><span class="cnt">${cs.length}</span>${cs.filter(x => x.t.manualDue).length ? `<span class="chip bad">${cs.filter(x => x.t.manualDue).length} לשלוח</span>` : cs.filter(x => x.t.auto).length ? `<span class="chip au">⏱ ${cs.filter(x => x.t.auto).length}</span>` : ""}</div>
         <div class="tcb">${cs.map(card).join("") || `<div class="empty">אין לקוחות</div>`}</div></div>`).join("")}</div>
-    </div>` : ""}`;
+    </div>` : ""}
+    ${side.length ? `<details class="card tbox sidel" ${SIDEOPEN[CHN] ? "open" : ""} id="sidel${X}"><summary><b>🚫 רשימת צד · לא ניתן להשיג ${SIDEN[CHN]}</b><span class="chip bad">${side.length}</span><span class="mute">מחוץ לזרימה ${SIDEN[CHN]} (בלי לחיצה ובלי טיימר). הערוצים האחרים ממשיכים.</span></summary>
+      ${side.sort((a, b) => String(b.t.sideAt).localeCompare(String(a.t.sideAt))).map(({ c, t }) => `<div class="sdr" data-open="${c.phone}">
+        <b>${esc(c.name || "")}</b><span class="mute">${esc(local(c.phone))}</span><b>${esc(c.total || "")}</b>
+        <span class="mute">${t.stage ? "הגיע לשלב " + t.stage : "עוד לא נשלח"}${c["unreach_" + CHN + "_note"] ? " · " + esc(c["unreach_" + CHN + "_note"]) : ""} · ${new Date(t.sideAt).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit" })}${c["unreach_" + CHN + "_by"] ? " · " + esc(c["unreach_" + CHN + "_by"]) : ""}</span>
+        <span class="sp"></span><button class="btn sm" data-side="${c.phone}|${CHN}" data-on="0">↩ להחזיר לזרימה</button></div>`).join("")}
+    </details>` : ""}`;
+  if ($("#sidel" + X)) $("#sidel" + X).ontoggle = e => { SIDEOPEN[CHN] = e.target.open; };
   LOGHOST.innerHTML = `
     <details class="card tbox tlogd" id="tlog${X}" ${LOGOPEN[TFL] ? "open" : ""}>
       <summary><b>${UNS} שנשלחו${R2V ? " · סבב 2" : isE ? " · סבב 1" : ""}</b><span class="mute">${rows.length} ${isE ? "מיילים" : "הודעות"} בטווח · ללחוץ לפתיחה</span></summary>
