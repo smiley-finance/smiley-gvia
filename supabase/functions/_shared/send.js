@@ -165,7 +165,6 @@
         errors.push("המייל חזר מהכתובת הזו (כתובת שגויה). קודם לתקן את כתובת המייל של הלקוח");
     } else {
       if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח ללקוח הזה`);
-      if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעה היום. שלב אחד ביום לכל היותר");
     }
     if (stage === 2 && st === "חדש" && !sent(1)) errors.push("קודם לשלוח את הפנייה הראשונה (שלב 1)");
     if (stage === 3 && !c.letter_path) errors.push("מכתב ההתראה עוד לא מוכן (אין PDF)");
@@ -212,7 +211,7 @@
   // opens the chat in WhatsApp with Yair's text, the clicker sends it from the business phone and clicks "sent".
   // Nothing is ever sent by the server, so the timer never picks WhatsApp. Set to false once Meta (Cloud API) is connected.
   const WA_MANUAL = true;
-  const WA_DAY_CAP = 40;          // 💬 most WhatsApp stages logged per day (all clickers together): a calm, human pace for one number
+  const WA_DAY_CAP = Infinity;    // 💬 13.12.2026 owner: no daily WhatsApp cap (was 40). The "one stage a day" rules are gone too.
   function track(c, allLog, now, flow) {
     now = now || new Date();
     if (flow === "r2") return trackR2(c, allLog, now);
@@ -291,7 +290,6 @@
       else if (log.some(m => m.stage === stage && okSent(m))) errors.push(`סבב 2 שלב ${stage} נשלח: אין מה לשלוח שוב`);
     } else {
       if (sent(stage)) errors.push(`סבב 2 שלב ${stage} כבר נשלח ללקוח הזה`);
-      if (all.some(m => m.channel === "email" && m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלח ללקוח מייל היום. שלב אחד ביום לכל היותר");
       if (stage === 1 && !r1s4) errors.push("סבב 1 עוד לא הסתיים (שלב 4 לא נשלח)");
       if (stage === 1 && r1s4 && +now < +r1s4 + R2.after * DAY) errors.push(`סבב 2 מתחיל ${R2.after} ימים אחרי שלב 4`);
       if (stage > 1 && !sent(stage - 1)) errors.push(`קודם לשלוח את סבב 2 שלב ${stage - 1}`);
@@ -355,7 +353,6 @@
       else if (log.some(m => m.stage === stage && m.status !== "failed")) errors.push(`הוואטסאפ של שלב ${stage} נשלח: אין מה לשלוח שוב`);
     } else {
       if (sent(stage)) errors.push(`שלב ${stage} כבר נשלח בוואטסאפ ללקוח הזה`);
-      if (log.some(m => m.status !== "failed" && ilDay(m.at) === il(now).day)) errors.push("כבר נשלחה ללקוח הודעת וואטסאפ היום. שלב אחד ביום לכל היותר");
       // 13.12.2026 owner decision: email/SMS and WhatsApp may go out on the same day (the old "one channel a day" rule is gone)
       if (stage > 1 && !sent(stage - 1) && !(stage === 4 && st === "נשלח מכתב התראה")) errors.push(`קודם לשלוח את שלב ${stage - 1} בוואטסאפ`);
     }
